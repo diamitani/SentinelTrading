@@ -6,6 +6,12 @@ import {
   TOP_100_FINANCIAL_SOURCES,
   type LiveMarketSnapshot,
 } from './liveFinancialFeeds.ts';
+import {
+  isExaConfigured,
+  searchExaWeb,
+  mapFocusToExaCategory,
+  type ExaCategory,
+} from './exaSearch.ts';
 
 const app = express();
 
@@ -2011,11 +2017,49 @@ app.get('/api/feeds/live', async (req, res) => {
       totalCatalogSources: snapshot.totalCatalogSources,
       categoryCounts: snapshot.categoryCounts,
       catalog: TOP_100_FINANCIAL_SOURCES,
+      exaConfigured: isExaConfigured(),
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to load live financial feeds' });
   }
 });
+
+// API Route: Exa AI Neural Financial & Web Search (server-side EXA_API_KEY only)
+async function handleExaSearchRequest(req: express.Request, res: express.Response) {
+  const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'anon')
+    .split(',')[0]
+    .trim();
+  if (askRateLimited(ip)) {
+    return res.status(429).json({ error: 'Too many search requests. Please wait a minute and try again.' });
+  }
+
+  const rawQuery = req.method === 'GET' ? req.query?.q : req.body?.query;
+  const query = typeof rawQuery === 'string' ? rawQuery.trim() : '';
+  if (!query) {
+    return res.status(400).json({ error: 'Please enter a search query.' });
+  }
+  if (query.length > 400) {
+    return res.status(400).json({ error: 'Search queries are limited to 400 characters.' });
+  }
+
+  const rawCategory = req.method === 'GET' ? req.query?.category : req.body?.category;
+  const category =
+    typeof rawCategory === 'string' && rawCategory !== 'all' ? (rawCategory as ExaCategory) : undefined;
+  const rawNum = req.method === 'GET' ? req.query?.numResults : req.body?.numResults;
+  const numResults = Math.max(1, Math.min(12, Number(rawNum) || 8));
+  const rawDays = req.method === 'GET' ? req.query?.daysBack : req.body?.daysBack;
+  const daysBack = rawDays ? Math.max(1, Math.min(365, Number(rawDays) || 30)) : undefined;
+
+  try {
+    const result = await searchExaWeb({ query, category, numResults, daysBack });
+    return res.json(result);
+  } catch {
+    return res.status(500).json({ error: 'Exa search failed. Please try again.' });
+  }
+}
+
+app.get('/api/search/exa', handleExaSearchRequest);
+app.post('/api/search/exa', handleExaSearchRequest);
 
 // API Route: Live Market Analysis Generation & 100-Idea Research Synthesis
 app.post('/api/gemini/analysis', async (req, res) => {
@@ -2955,21 +2999,55 @@ app.post('/api/ask', async (req, res) => {
       return finish(['How can I spot a pump-and-dump scheme?', 'What counts as insider trading?', 'How do I research a stock using public filings?'], 'demo', ['prohibited request declined']);
     }
 
-    send({ type: 'status', step: 'plan', label: 'Scanning live financial RSS feeds & public market APIs' });
+    send({
+      type: 'status',
+      step: 'plan',
+      label: isExaConfigured()
+        ? 'Searching web via Exa AI + scanning live financial feeds'
+        : 'Scanning live financial RSS feeds & public market APIs',
+    });
 
-    // Pull REAL live news stories, Yahoo Finance quotes, US Treasury bond rates, Polymarket odds & SEC EDGAR filings
-    const liveSnapshot = await getLiveMarketSnapshot();
-    const matchedLeads = searchLiveLeadsForQuery(liveSnapshot, query, 8);
-    const liveRssSources: AskSource[] = matchedLeads.map((st, idx) => ({
-      id: idx + 1,
-      title: `${st.title} — ${st.source}`,
-      url: st.url,
-      domain: st.domain,
-      snippet: `${st.category} · ${st.publishedAt}${st.summary ? ` · ${st.summary.slice(0, 140)}` : ''}`,
-    }));
+    // Pull REAL live news stories, Exa AI neural web results, Yahoo Finance quotes, US Treasury bond rates, Polymarket odds & SEC EDGAR filings in parallel
+    const [liveSnapshot, exaResp] = await Promise.all([
+      getLiveMarketSnapshot(),
+      searchExaWeb({
+        query,
+        category: mapFocusToExaCategory(focus),
+        numResults: 6,
+        daysBack: 45,
+      }),
+    ]);
 
-    if (liveRssSources.length > 0) {
-      send({ type: 'sources', sources: liveRssSources });
+    const matchedLeads = searchLiveLeadsForQuery(liveSnapshot, query, 6);
+    const mergedSources: AskSource[] = [];
+    const seenUrls = new Set<string>();
+
+    for (const exaItem of exaResp.results) {
+      if (seenUrls.has(exaItem.url)) continue;
+      seenUrls.add(exaItem.url);
+      mergedSources.push({
+        id: mergedSources.length + 1,
+        title: exaItem.title,
+        url: exaItem.url,
+        domain: exaItem.domain,
+        snippet: `Exa AI${exaItem.publishedDate ? ` · ${exaItem.publishedDate.slice(0, 10)}` : ''} · ${exaItem.summary.slice(0, 150)}`,
+      });
+    }
+
+    for (const st of matchedLeads) {
+      if (seenUrls.has(st.url)) continue;
+      seenUrls.add(st.url);
+      mergedSources.push({
+        id: mergedSources.length + 1,
+        title: `${st.title} — ${st.source}`,
+        url: st.url,
+        domain: st.domain,
+        snippet: `${st.category} · ${st.publishedAt}${st.summary ? ` · ${st.summary.slice(0, 140)}` : ''}`,
+      });
+    }
+
+    if (mergedSources.length > 0) {
+      send({ type: 'sources', sources: mergedSources });
     }
 
     const liveQuotesContext = Object.values(liveSnapshot.quotes)
@@ -2984,14 +3062,18 @@ app.post('/api/ask', async (req, res) => {
       .slice(0, 5)
       .map((p) => `${p.question} -> YES ${Math.round(p.yesPrice * 100)}¢ ($${Math.round(p.volume24hr).toLocaleString()} 24h vol)`)
       .join('\n');
-    const rssContext = matchedLeads
-      .map((s, idx) => `[${idx + 1}] (${s.source} · ${s.category} · ${s.publishedAt}) ${s.title} — ${s.summary.slice(0, 180)}`)
+    const sourceContext = mergedSources
+      .map((s) => `[${s.id}] (${s.domain}) ${s.title} — ${s.snippet || ''}`)
       .join('\n');
 
     const canUseLive = Boolean(ai) && Date.now() >= geminiQuotaCooldownUntil;
     if (canUseLive) {
       try {
-        send({ type: 'status', step: 'search', label: `Researching web + ${liveSnapshot.activeSourcesSucceeded} live financial feeds` });
+        send({
+          type: 'status',
+          step: 'search',
+          label: `Researching ${exaResp.results.length > 0 ? 'Exa AI + ' : ''}${liveSnapshot.activeSourcesSucceeded} live financial feeds`,
+        });
         const convo = history.map((m) => `${m.role === 'user' ? 'User' : 'Sentinel'}: ${m.text}`).join('\n');
         const prompt = `${convo ? `Conversation so far:\n${convo}\n\n` : ''}Today's date: ${new Date().toDateString()}.
 Research focus: ${ASK_FOCUS_LABELS[focus]}.
@@ -3005,8 +3087,8 @@ ${treasuryContext || 'N/A'}
 LIVE POLYMARKET ACTIVE MARKETS:
 ${polymarketContext || 'N/A'}
 
-MATCHING LIVE HEADLINES & FILINGS (cite these as [1]..[${matchedLeads.length}] when relevant):
-${rssContext || 'None'}
+EXA AI WEB RESULTS & MATCHING LIVE FINANCIAL HEADLINES (cite these as [1]..[${mergedSources.length}] when relevant):
+${sourceContext || 'None'}
 
 User Question: ${query}`;
 
@@ -3021,7 +3103,7 @@ User Question: ${query}`;
         });
 
         let raw = '';
-        const sources: AskSource[] = [...liveRssSources];
+        const sources: AskSource[] = [...mergedSources];
         const byUrl = new Map(sources.map((s) => [s.url, s.id]));
         const chunkToSourceId = new Map<number, number>();
         let supports: any[] = [];
@@ -3075,14 +3157,31 @@ User Question: ${query}`;
       }
     }
 
-    // Live Multi-Source Synthesis Fallback (100% REAL live RSS stories, Yahoo quotes, US Treasury rates & Polymarket — ZERO mock data)
-    send({ type: 'status', step: 'read', label: `Synthesizing ${liveRssSources.length} live feeds & market quotes` });
-    const fallbackSources = liveRssSources.length > 0 ? liveRssSources : pickDemoSources(query, focus);
+    // Live Multi-Source Synthesis Fallback (100% REAL Exa AI neural highlights + live RSS stories + Yahoo quotes + US Treasury rates)
+    send({
+      type: 'status',
+      step: 'read',
+      label: `Synthesizing ${mergedSources.length} live ${exaResp.results.length > 0 ? 'Exa AI & ' : ''}financial sources`,
+    });
+    const fallbackSources = mergedSources.length > 0 ? mergedSources : pickDemoSources(query, focus);
     send({ type: 'sources', sources: fallbackSources });
+
+    const exaSectionMd = exaResp.results
+      .slice(0, 5)
+      .map((item) => {
+        const srcRef = fallbackSources.find((s) => s.url === item.url);
+        const cite = srcRef ? ` [${srcRef.id}]` : '';
+        return `- **${item.title} (${item.domain}):** ${item.summary.slice(0, 200)}${cite}`;
+      })
+      .join('\n');
 
     const topStoriesMd = matchedLeads
       .slice(0, 5)
-      .map((s, idx) => `- **${s.source} (${s.publishedAt}):** ${s.title}${s.summary ? ` — ${s.summary.slice(0, 150)}` : ''} [${idx + 1}]`)
+      .map((s) => {
+        const srcRef = fallbackSources.find((fs) => fs.url === s.url);
+        const cite = srcRef ? ` [${srcRef.id}]` : '';
+        return `- **${s.source} (${s.publishedAt}):** ${s.title}${s.summary ? ` — ${s.summary.slice(0, 150)}` : ''}${cite}`;
+      })
       .join('\n');
 
     const topQuotesMd = Object.values(liveSnapshot.quotes)
@@ -3095,9 +3194,9 @@ User Question: ${query}`;
       .map((t) => `- **${t.securityDesc}:** ${t.avgInterestRateAmt.toFixed(2)}% (as of ${t.recordDate})`)
       .join('\n');
 
-    const liveFallbackAnswer = `Here are the latest live stories, market prices, and public filings matching **"${query.slice(0, 140)}"** pulled right now from ${liveSnapshot.activeSourcesSucceeded} active financial feeds.
-
-## Matching Live Stories & Leads
+    const liveFallbackAnswer = `Here are the latest live findings matching **"${query.slice(0, 140)}"** pulled right now from ${exaResp.results.length > 0 ? 'Exa AI neural web search and ' : ''}${liveSnapshot.activeSourcesSucceeded} active financial feeds.
+${exaSectionMd ? `\n## Exa AI Web Search Highlights\n${exaSectionMd}\n` : ''}
+## Matching Live Financial Feeds
 ${topStoriesMd || '- Live feeds are refreshing; try broadening your search term.'}
 
 ## Live Market Snapshot
@@ -3123,7 +3222,8 @@ app.get('/api/compliance', (_req, res) => {
   res.json({
     disclosure: SENTINEL_DISCLOSURE,
     liveResearch: Boolean(ai),
-    model: ai ? ASK_MODEL : 'live-rss-feeds',
+    exaSearch: isExaConfigured(),
+    model: ai ? ASK_MODEL : isExaConfigured() ? 'exa-neural-search' : 'live-rss-feeds',
     rateLimitPerMinute: ASK_RATE_LIMIT_PER_MIN,
   });
 });

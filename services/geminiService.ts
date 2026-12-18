@@ -9,7 +9,32 @@ import {
   SandboxExecutionResult,
   ComposioIntegration,
   LiveFeedsResponse,
+  ExaSearchCategory,
+  ExaSearchResponse,
 } from '../types';
+
+export const searchExa = async (
+  query: string,
+  category?: ExaSearchCategory | 'all',
+  numResults = 8,
+  daysBack?: number
+): Promise<ExaSearchResponse> => {
+  const response = await fetch('/api/search/exa', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      query,
+      category: category && category !== 'all' ? category : undefined,
+      numResults,
+      daysBack,
+    }),
+  });
+  if (!response.ok) {
+    const errData = await response.json().catch(() => ({}));
+    throw new Error(errData.error || 'Failed to run Exa AI search');
+  }
+  return response.json();
+};
 
 export const fetchLiveFeeds = async (
   category?: string,

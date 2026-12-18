@@ -3,9 +3,11 @@ import {
   OmnichannelStreamNode,
   SecondOrderCommodityChain,
   LiveFeedsResponse,
+  ExaSearchCategory,
+  ExaSearchResponse,
 } from '../types';
 import { ResearchFocus } from '../services/answerEngine';
-import { fetchLiveFeeds } from '../services/geminiService';
+import { fetchLiveFeeds, searchExa } from '../services/geminiService';
 import {
   RefreshCw,
   Search,
@@ -19,6 +21,7 @@ import {
   ChevronUp,
   ArrowRight,
   Send,
+  X,
 } from 'lucide-react';
 
 interface OmnichannelHypothesisViewProps {
@@ -76,6 +79,11 @@ export const OmnichannelHypothesisView: React.FC<OmnichannelHypothesisViewProps>
   const [showAll100, setShowAll100] = useState<boolean>(false);
   const [catalogCategory, setCatalogCategory] = useState<string>('All');
 
+  const [exaCategory, setExaCategory] = useState<ExaSearchCategory | 'all'>('all');
+  const [exaData, setExaData] = useState<ExaSearchResponse | null>(null);
+  const [exaLoading, setExaLoading] = useState<boolean>(false);
+  const [exaError, setExaError] = useState<string | null>(null);
+
   const [customHypothesis, setCustomHypothesis] = useState<string>('');
 
   const loadFeeds = async (forceRefresh = false) => {
@@ -122,6 +130,25 @@ export const OmnichannelHypothesisView: React.FC<OmnichannelHypothesisViewProps>
       return true;
     });
   }, [liveData, catalogCategory, searchQuery]);
+
+  const handleExaSearch = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const q = searchQuery.trim();
+    if (!q) return;
+    setExaLoading(true);
+    setExaError(null);
+    try {
+      const resp = await searchExa(q, exaCategory, 8, 60);
+      setExaData(resp);
+      if (resp.error) {
+        setExaError(resp.error);
+      }
+    } catch (err: any) {
+      setExaError(err?.message || 'Exa AI search could not complete right now.');
+    } finally {
+      setExaLoading(false);
+    }
+  };
 
   const handleDeploySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -177,16 +204,74 @@ export const OmnichannelHypothesisView: React.FC<OmnichannelHypothesisViewProps>
 
       {/* Search & Category Filter Bar */}
       <div className="bg-white border border-stone-200 rounded-xl p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-          <div className="relative flex-1 max-w-xl">
+        <form
+          onSubmit={(e) => void handleExaSearch(e)}
+          className="flex flex-col md:flex-row gap-2.5 items-stretch md:items-center justify-between"
+        >
+          <div className="relative flex-1">
             <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search live leads: PitchBook, Fed rates, Treasury bonds, real estate, cybersecurity, AI, NVDA…"
+              placeholder="Filter live feeds or run Exa AI neural web search: PitchBook deals, Fed bonds, NVDA, REITs…"
               className="w-full rounded-lg border border-stone-200 bg-stone-50/70 pl-9 pr-3 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:bg-white focus:border-blue-600 focus:outline-none"
             />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <select
+              value={exaCategory}
+              onChange={(e) => setExaCategory(e.target.value as ExaSearchCategory | 'all')}
+              aria-label="Exa search category"
+              className="rounded-lg border border-stone-200 bg-white px-2.5 py-2 text-xs font-medium text-stone-700 focus:border-blue-600 focus:outline-none"
+            >
+              <option value="all">Exa: All Web</option>
+              <option value="news">Exa: Financial News</option>
+              <option value="financial report">Exa: Financial Reports</option>
+              <option value="company">Exa: Companies</option>
+              <option value="research paper">Exa: Research Papers</option>
+            </select>
+
+            <button
+              type="submit"
+              disabled={exaLoading || !searchQuery.trim()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {exaLoading ? 'Searching Exa…' : 'Search Web (Exa AI)'}
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {CATEGORIES.map((cat) => {
+              const count =
+                cat === 'All'
+                  ? liveData?.totalStories || 0
+                  : liveData?.categoryCounts?.[cat] || 0;
+              const active = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border ${
+                    active
+                      ? 'bg-stone-900 text-white border-stone-900'
+                      : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+                  }`}
+                >
+                  {cat}
+                  {liveData && (
+                    <span className={`ml-1.5 font-mono text-[10px] ${active ? 'text-stone-300' : 'text-stone-400'}`}>
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
           {liveData?.fetchedAt && (
             <div className="text-xs font-mono text-stone-500 shrink-0">
@@ -194,36 +279,121 @@ export const OmnichannelHypothesisView: React.FC<OmnichannelHypothesisViewProps>
             </div>
           )}
         </div>
+      </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {CATEGORIES.map((cat) => {
-            const count =
-              cat === 'All'
-                ? liveData?.totalStories || 0
-                : liveData?.categoryCounts?.[cat] || 0;
-            const active = selectedCategory === cat;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border ${
-                  active
-                    ? 'bg-stone-900 text-white border-stone-900'
-                    : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
-                }`}
-              >
-                {cat}
-                {liveData && (
-                  <span className={`ml-1.5 font-mono text-[10px] ${active ? 'text-stone-300' : 'text-stone-400'}`}>
-                    {count}
+      {/* Exa AI Neural Web Search Results Panel */}
+      {(exaLoading || exaData || exaError) && (
+        <div className="bg-white border border-blue-200 rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3 border-b border-stone-100 pb-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-mono uppercase font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                  Exa AI Neural Search
+                </span>
+                {exaData?.results && (
+                  <span className="text-xs font-mono text-stone-500">
+                    {exaData.results.length} live web matches for &ldquo;{exaData.query}&rdquo;
                   </span>
                 )}
-              </button>
-            );
-          })}
+              </div>
+              <h2 className="text-base font-bold text-stone-900 mt-1">
+                Deep Financial Web Results &amp; Extracted Highlights
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setExaData(null);
+                setExaError(null);
+              }}
+              aria-label="Close Exa search results"
+              className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {exaLoading ? (
+            <div className="space-y-2.5">
+              {[1, 2, 3].map((n) => (
+                <div key={n} className="p-4 rounded-lg border border-stone-100 bg-stone-50 space-y-2">
+                  <div className="h-3 w-32 bg-stone-200 rounded" />
+                  <div className="h-4 w-3/4 bg-stone-200 rounded" />
+                  <div className="h-3 w-full bg-stone-100 rounded" />
+                </div>
+              ))}
+            </div>
+          ) : exaData && !exaData.configured ? (
+            <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-900">
+              Exa AI neural search is wired and ready on the server. Add <code className="font-mono font-semibold">EXA_API_KEY</code> to your server environment secrets to activate live Exa web results alongside the 100 RSS feeds.
+            </div>
+          ) : exaError ? (
+            <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-xs sm:text-sm text-red-800">
+              {exaError}
+            </div>
+          ) : exaData && exaData.results.length === 0 ? (
+            <p className="text-sm text-stone-600">
+              No Exa AI web matches returned for &ldquo;{exaData.query}&rdquo;. Try a broader phrase or switch category to &ldquo;All Web&rdquo;.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {(exaData?.results || []).map((item) => (
+                <article
+                  key={item.id}
+                  className="p-4 rounded-xl border border-stone-200 bg-stone-50/50 hover:bg-white hover:border-blue-300 transition-colors flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-stone-500">
+                      <span className="font-semibold text-blue-700 truncate">{item.domain}</span>
+                      {item.publishedDate && (
+                        <span className="shrink-0">{item.publishedDate.slice(0, 10)}</span>
+                      )}
+                    </div>
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block text-sm font-bold text-stone-900 hover:text-blue-700 mt-1 leading-snug"
+                    >
+                      {item.title}
+                    </a>
+                    <p className="text-xs text-stone-600 mt-1.5 leading-relaxed line-clamp-3">
+                      {item.summary}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-stone-200/70">
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-stone-600 hover:text-stone-900"
+                    >
+                      Open page
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    {onAsk && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAsk(
+                            `Analyze this Exa AI search finding from ${item.domain}: "${item.title}". Summarize key financial implications, affected tickers, and risks.`,
+                            'all'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        Ask Sentinel
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
-      </div>
+      )}
 
       {/* Expandable Top 100 Open-Source Financial Platforms Directory */}
       {showAll100 && liveData?.catalog && (

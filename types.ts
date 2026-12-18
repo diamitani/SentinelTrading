@@ -554,6 +554,30 @@ export interface QaAuditReport {
   certifiedSafeToShip: boolean;
 }
 
+export type ExaSearchCategory = 'news' | 'company' | 'research paper' | 'financial report' | 'tweet';
+
+export interface ExaSearchResult {
+  id: string;
+  title: string;
+  url: string;
+  domain: string;
+  publishedDate?: string;
+  author?: string;
+  summary: string;
+  highlights: string[];
+  score?: number;
+  source: 'Exa AI Neural Search';
+}
+
+export interface ExaSearchResponse {
+  configured: boolean;
+  query: string;
+  results: ExaSearchResult[];
+  fetchedAt: string;
+  cached?: boolean;
+  error?: string;
+}
+
 export enum AppView {
   DASHBOARD = 'DASHBOARD',
   RESEARCH = 'RESEARCH',
