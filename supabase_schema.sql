@@ -1,95 +1,73 @@
 -- ============================================================================
--- ALPHASENTIENCE AI · PAL & ROSTR AUTONOMOUS AGENT OS SUPABASE SCHEMA (v1.0.0)
--- Paste into Supabase SQL Editor to provision persistent tables + RLS policies
+-- SENTINEL TRADING — SUPABASE POSTGRESQL SCHEMA + ROW LEVEL SECURITY (RLS)
+-- Paste this into your Supabase Dashboard -> SQL Editor -> Run.
+-- Works on Supabase Free Tier (zero GCP billing required).
 -- ============================================================================
 
-create table if not exists pal_sessions (
-  id uuid primary key default gen_random_uuid(),
-  user_id text not null,
-  project_id text default 'alphasentience-rostr-core',
-  wizard_config jsonb default '{}'::jsonb,
-  wholeness_score numeric(4,2) default 1.00,
-  created_at timestamptz default now()
+-- 1. User profiles (experience level & starting paper budget)
+create table if not exists public.sentinel_profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text not null default '',
+  full_name text not null default 'Trader',
+  plan text not null default 'beginner',
+  starting_budget double precision not null default 1000,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
-create table if not exists pal_prompts (
-  id uuid primary key default gen_random_uuid(),
-  session_id uuid references pal_sessions(id) on delete cascade,
-  user_id text not null,
-  project_id text default 'alphasentience-rostr-core',
-  question text,
-  response text,
-  philosophy text,
-  holding_horizon text,
-  goal_target text,
-  input_links jsonb default '[]'::jsonb,
-  file_storage_links jsonb default '[]'::jsonb,
-  created_at timestamptz default now()
+-- 2. Virtual paper portfolios (cash balance, broker tracker, open positions, closed trade log)
+create table if not exists public.sentinel_portfolios (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  starting_budget double precision not null default 1000,
+  cash_balance double precision not null default 1000,
+  linked_broker text not null default 'Paper Practice Account',
+  positions jsonb not null default '[]'::jsonb,
+  closed_trades jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
 );
 
-create table if not exists pal_files (
-  id uuid primary key default gen_random_uuid(),
-  session_id uuid references pal_sessions(id) on delete cascade,
-  user_id text not null,
-  project_id text default 'alphasentience-rostr-core',
-  file_name text not null,
-  file_format text default 'text/markdown',
-  file_description text,
-  storage_path text not null,
-  metadata jsonb default '{}'::jsonb,
-  created_at timestamptz default now()
+-- 3. Ask Sentinel research threads & history
+create table if not exists public.sentinel_research_threads (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  thread_id text not null,
+  title text not null,
+  turns jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, thread_id)
 );
 
-create table if not exists pal_runs (
-  id uuid primary key default gen_random_uuid(),
-  session_id uuid references pal_sessions(id) on delete cascade,
-  run_number int default 1,
-  stage text not null, -- intent | hypothesis | docs | instructions | dag_waves | pop_11 | diagrid
-  artifact_path text,
-  dag_compression_ms int default 11,
-  summary jsonb default '{}'::jsonb,
-  created_at timestamptz default now()
-);
+create index if not exists idx_sentinel_threads_user_updated
+  on public.sentinel_research_threads (user_id, updated_at desc);
 
-create table if not exists rostr_pop_artifacts (
-  id uuid primary key default gen_random_uuid(),
-  session_id uuid references pal_sessions(id) on delete cascade,
-  user_id text not null,
-  artifact_code text not null, -- A .. K
-  filename text not null,      -- 01_INTENT_BRIEF.md .. 11_SKILL.md
-  content_md text not null,
-  created_at timestamptz default now()
-);
+-- ============================================================================
+-- ROW LEVEL SECURITY (STRICT PER-USER ISOLATION)
+-- ============================================================================
+alter table public.sentinel_profiles enable row level security;
+alter table public.sentinel_portfolios enable row level security;
+alter table public.sentinel_research_threads enable row level security;
 
-create table if not exists composio_connections (
-  id uuid primary key default gen_random_uuid(),
-  user_id text not null,
-  integration_id text not null,
-  status text default 'connected',
-  last_receipt jsonb default '{}'::jsonb,
-  updated_at timestamptz default now()
-);
+drop policy if exists "Users read own profile" on public.sentinel_profiles;
+drop policy if exists "Users insert own profile" on public.sentinel_profiles;
+drop policy if exists "Users update own profile" on public.sentinel_profiles;
+create policy "Users read own profile"
+  on public.sentinel_profiles for select
+  using (auth.uid() = id);
+create policy "Users insert own profile"
+  on public.sentinel_profiles for insert
+  with check (auth.uid() = id);
+create policy "Users update own profile"
+  on public.sentinel_profiles for update
+  using (auth.uid() = id)
+  with check (auth.uid() = id);
 
--- Enable Row Level Security (RLS) across all tables
-alter table pal_sessions enable row level security;
-alter table pal_prompts enable row level security;
-alter table pal_files enable row level security;
-alter table pal_runs enable row level security;
-alter table rostr_pop_artifacts enable row level security;
-alter table composio_connections enable row level security;
+drop policy if exists "Users manage own portfolio" on public.sentinel_portfolios;
+create policy "Users manage own portfolio"
+  on public.sentinel_portfolios for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
 
--- Tenant Isolation RLS Policies
-create policy "Users manage own pal_sessions" on pal_sessions
-  for all using (auth.uid()::text = user_id);
-
-create policy "Users manage own pal_prompts" on pal_prompts
-  for all using (auth.uid()::text = user_id);
-
-create policy "Users manage own pal_files" on pal_files
-  for all using (auth.uid()::text = user_id);
-
-create policy "Users manage own rostr_pop_artifacts" on rostr_pop_artifacts
-  for all using (auth.uid()::text = user_id);
-
-create policy "Users manage own composio_connections" on composio_connections
-  for all using (auth.uid()::text = user_id);
+drop policy if exists "Users manage own research threads" on public.sentinel_research_threads;
+create policy "Users manage own research threads"
+  on public.sentinel_research_threads for all
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);

@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnswerSource, ResearchFocus, streamAnswer } from '../../services/answerEngine';
+import {
+  deleteCloudThread,
+  fetchCloudThreads,
+  upsertCloudThread,
+} from '../../services/cloudSyncService';
 
 export interface ResearchStep {
   step: string;
@@ -30,48 +35,88 @@ export interface ResearchThread {
   updatedAt: number;
 }
 
-const STORAGE_KEY = 'sentinel_research_threads_v1';
+const STORAGE_PREFIX = 'sentinel_research_threads_v1';
 const MAX_THREADS = 30;
+
+const storageKeyFor = (userId?: string) =>
+  userId ? `${STORAGE_PREFIX}_${userId}` : STORAGE_PREFIX;
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
-function loadThreads(): ResearchThread[] {
+function normalizeThreads(parsed: ResearchThread[]): ResearchThread[] {
+  return parsed.map((t) => ({
+    ...t,
+    turns: (t.turns || []).map((turn) =>
+      turn.status === 'streaming' ? { ...turn, status: 'stopped' as const } : turn
+    ),
+  }));
+}
+
+function loadThreads(userId?: string): ResearchThread[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKeyFor(userId)) || localStorage.getItem(STORAGE_PREFIX);
     const parsed = raw ? (JSON.parse(raw) as ResearchThread[]) : [];
-    // Anything still "streaming" from a previous visit was interrupted.
-    return parsed.map((t) => ({
-      ...t,
-      turns: t.turns.map((turn) =>
-        turn.status === 'streaming' ? { ...turn, status: 'stopped' as const } : turn
-      ),
-    }));
+    return normalizeThreads(parsed);
   } catch {
     return [];
   }
 }
 
-function saveThreads(threads: ResearchThread[]) {
+function saveThreads(threads: ResearchThread[], userId?: string) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(threads.slice(0, MAX_THREADS)));
+    localStorage.setItem(storageKeyFor(userId), JSON.stringify(threads.slice(0, MAX_THREADS)));
   } catch {
-    /* storage full or blocked: history just won't persist */
+    /* storage full or blocked */
   }
+}
+
+export interface UseResearchOptions {
+  userId?: string;
+  isCloudUser?: boolean;
 }
 
 /**
  * Research thread state shared by the full Ask page and the floating chat.
- * Holds every thread in localStorage so history survives a refresh.
+ * Persists to localStorage for guests and syncs to Cloud SQL PostgreSQL for signed-in users.
  */
-export function useResearch() {
-  const [threads, setThreads] = useState<ResearchThread[]>(() => loadThreads());
+export function useResearch(options?: UseResearchOptions) {
+  const userId = options?.userId;
+  const isCloudUser = Boolean(options?.isCloudUser);
+
+  const [threads, setThreads] = useState<ResearchThread[]>(() => loadThreads(userId));
   const [activeId, setActiveId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const threadsRef = useRef<ResearchThread[]>(threads);
+  threadsRef.current = threads;
+
+  // Hydrate from Cloud SQL PostgreSQL when signed in
+  useEffect(() => {
+    setThreads(loadThreads(userId));
+    if (!isCloudUser || !userId) return;
+
+    let cancelled = false;
+    fetchCloudThreads()
+      .then((cloudThreads) => {
+        if (cancelled) return;
+        const normalized = normalizeThreads(cloudThreads as ResearchThread[]);
+        if (normalized.length > 0) {
+          setThreads(normalized);
+          saveThreads(normalized, userId);
+        }
+      })
+      .catch((err) => {
+        console.error('Could not load saved research threads:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, isCloudUser]);
 
   useEffect(() => {
-    if (!isStreaming) saveThreads(threads);
-  }, [threads, isStreaming]);
+    if (!isStreaming) saveThreads(threads, userId);
+  }, [threads, isStreaming, userId]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -92,6 +137,21 @@ export function useResearch() {
       );
     },
     []
+  );
+
+  const syncThreadToCloud = useCallback(
+    (threadId: string) => {
+      if (!isCloudUser) return;
+      // Read latest thread snapshot after state updates settle
+      setTimeout(() => {
+        const latest = threadsRef.current.find((t) => t.id === threadId);
+        if (!latest) return;
+        void upsertCloudThread(latest).catch((err) =>
+          console.error('Could not save research thread:', err)
+        );
+      }, 60);
+    },
+    [isCloudUser]
   );
 
   const runTurn = useCallback(
@@ -159,13 +219,14 @@ export function useResearch() {
           abortRef.current = null;
           setIsStreaming(false);
         }
+        syncThreadToCloud(threadId);
       }
     },
-    [updateTurn]
+    [updateTurn, syncThreadToCloud]
   );
 
   const ask = useCallback(
-    (query: string, focus: ResearchFocus = 'all', options?: { newThread?: boolean }) => {
+    (query: string, focus: ResearchFocus = 'all', optionsArg?: { newThread?: boolean }) => {
       const q = query.trim();
       if (!q) return;
       const turn: ResearchTurn = {
@@ -181,7 +242,7 @@ export function useResearch() {
         createdAt: Date.now(),
       };
 
-      const existing = !options?.newThread ? threads.find((t) => t.id === activeId) : undefined;
+      const existing = !optionsArg?.newThread ? threads.find((t) => t.id === activeId) : undefined;
       if (existing) {
         setThreads((prev) =>
           prev.map((t) =>
@@ -242,8 +303,13 @@ export function useResearch() {
     (id: string) => {
       setThreads((prev) => prev.filter((t) => t.id !== id));
       if (id === activeId) setActiveId(null);
+      if (isCloudUser) {
+        void deleteCloudThread(id).catch((err) =>
+          console.error('Could not delete research thread:', err)
+        );
+      }
     },
-    [activeId]
+    [activeId, isCloudUser]
   );
 
   return {

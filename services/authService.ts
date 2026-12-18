@@ -1,17 +1,29 @@
 // ============================================================================
-// Accounts: instant guest access + optional personal email sign up / log in.
+// Accounts: instant guest access + Supabase Auth (email/password) + Google Sign-In.
 //
-// Three modes, handled smoothly:
-//  • GUEST MODE: instant one-click access with no email required. Saved in
-//    this browser so everyday users can try paper trading immediately.
-//  • SUPABASE MODE (real accounts): used when Supabase URL + public key are
-//    configured. Upgrading from Guest to a personal email migrates their
-//    paper portfolio automatically.
-//  • PREVIEW MODE (no keys yet): personal email accounts saved in this browser.
+//  • GUEST MODE: instant one-click access with no account required.
+//  • SUPABASE MODE: active automatically whenever VITE_SUPABASE_URL /
+//    NEXT_PUBLIC_SUPABASE_URL + ANON_KEY are set. Real email/password accounts
+//    and Supabase Postgres sync on Supabase's free tier (no GCP billing needed).
+//  • LOCAL EMAIL + OPTIONAL GOOGLE SIGN-IN: when Supabase env vars aren't set
+//    yet, personal email/password accounts save in this browser right away,
+//    and Google Sign-In is also available in AI Studio.
 // ============================================================================
-import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
+import { type User as SupabaseUser } from '@supabase/supabase-js';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import { auth, signInWithGooglePopup, firebaseLogOut } from '../src/lib/firebase';
+import { supabase, isSupabaseConfigured } from './supabaseClient';
 import { PlanId, DEFAULT_PLAN, isPlanId } from '../config/plans';
-import { migratePaperPortfolio } from './paperPortfolioService';
+import {
+  loadPaperPortfolio,
+  migratePaperPortfolio,
+  savePaperPortfolio,
+} from './paperPortfolioService';
+import {
+  fetchCloudWorkspace,
+  saveCloudPortfolio,
+  updateCloudProfile,
+} from './cloudSyncService';
 
 export interface UserProfile {
   id: string;
@@ -23,52 +35,9 @@ export interface UserProfile {
   startingBudget?: number;
 }
 
-const env = (import.meta as any).env || {};
-const supabaseUrl: string = (env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
-const supabaseKey: string = (
-  env.VITE_SUPABASE_ANON_KEY ||
-  env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-  env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-  env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-  ''
-).trim();
-
-export const supabase: SupabaseClient | null =
-  supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-
-export const AUTH_MODE: 'supabase' | 'preview' = supabase ? 'supabase' : 'preview';
+export const AUTH_MODE: 'supabase' | 'local' = isSupabaseConfigured ? 'supabase' : 'local';
 
 type Listener = (user: UserProfile | null) => void;
-
-/* ------------------------------ Helpers ---------------------------------- */
-
-const friendlyError = (message: string): string => {
-  const m = message.toLowerCase();
-  if (m.includes('invalid login')) return 'That email and password don’t match. Try again.';
-  if (m.includes('already registered') || m.includes('already exists'))
-    return 'An account with this email already exists. Try logging in instead.';
-  if (m.includes('email not confirmed')) return 'Please confirm your email first. Check your inbox for the link.';
-  if (m.includes('password') && m.includes('at least')) return 'Your password needs at least 8 characters.';
-  if (m.includes('rate limit')) return 'Too many attempts. Please wait a minute and try again.';
-  return message || 'Something went wrong. Please try again.';
-};
-
-const fromSupabaseUser = (u: User): UserProfile => {
-  const meta = (u.user_metadata || {}) as Record<string, unknown>;
-  const plan = String(meta.plan || '');
-  const budget = Number(meta.starting_budget);
-  return {
-    id: u.id,
-    email: u.email || '',
-    fullName: String(meta.full_name || u.email?.split('@')[0] || 'Trader'),
-    plan: isPlanId(plan) ? plan : DEFAULT_PLAN,
-    createdAt: u.created_at,
-    isGuest: false,
-    startingBudget: Number.isFinite(budget) && budget >= 25 ? budget : undefined,
-  };
-};
-
-/* ---------------- Browser storage (Guest + Preview accounts) -------------- */
 
 const ACCOUNTS_KEY = 'sentinel_preview_accounts_v1';
 const SESSION_KEY = 'sentinel_preview_session_v1';
@@ -81,6 +50,60 @@ const notify = (user: UserProfile | null) => {
   listeners.forEach((fn) => fn(user));
 };
 
+const friendlyError = (message: string): string => {
+  const m = String(message || '').toLowerCase();
+  if (m.includes('invalid login') || m.includes('invalid credentials')) {
+    return 'That email and password don’t match. Try again.';
+  }
+  if (m.includes('already registered') || m.includes('already exists')) {
+    return 'An account with this email already exists. Try logging in instead.';
+  }
+  if (m.includes('email not confirmed')) {
+    return 'Please confirm your email first. Check your inbox for the confirmation link.';
+  }
+  if (m.includes('password') && m.includes('at least')) {
+    return 'Your password needs at least 8 characters.';
+  }
+  if (m.includes('rate limit')) {
+    return 'Too many attempts. Please wait a minute and try again.';
+  }
+  if (m.includes('popup-closed')) {
+    return 'Sign-in window was closed before finishing. Try again or use email & password.';
+  }
+  if (m.includes('popup-blocked')) {
+    return 'Your browser blocked the sign-in popup. Allow popups or use email & password below.';
+  }
+  return message || 'Something went wrong. Please try again.';
+};
+
+const fromSupabaseUser = (u: SupabaseUser): UserProfile => {
+  const meta = (u.user_metadata || {}) as Record<string, unknown>;
+  const plan = String(meta.plan || '');
+  const budget = Number(meta.starting_budget);
+  return {
+    id: u.id,
+    email: u.email || '',
+    fullName: String(meta.full_name || u.email?.split('@')[0] || 'Trader'),
+    plan: isPlanId(plan) ? plan : DEFAULT_PLAN,
+    createdAt: u.created_at,
+    isGuest: false,
+    startingBudget: Number.isFinite(budget) && budget >= 25 ? budget : 1000,
+  };
+};
+
+const fromFirebaseUser = (u: FirebaseUser, overrides?: Partial<UserProfile>): UserProfile => ({
+  id: u.uid,
+  email: u.email || '',
+  fullName: overrides?.fullName || u.displayName || u.email?.split('@')[0] || 'Trader',
+  plan: overrides?.plan && isPlanId(overrides.plan) ? overrides.plan : DEFAULT_PLAN,
+  createdAt: overrides?.createdAt || u.metadata?.creationTime || new Date().toISOString(),
+  isGuest: false,
+  startingBudget:
+    typeof overrides?.startingBudget === 'number' && overrides.startingBudget >= 25
+      ? overrides.startingBudget
+      : 1000,
+});
+
 const readAccounts = (): Record<string, StoredAccount> => {
   try {
     return JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '{}');
@@ -91,6 +114,25 @@ const readAccounts = (): Record<string, StoredAccount> => {
 
 const writeAccounts = (accounts: Record<string, StoredAccount>) => {
   localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+};
+
+const readPreviewSession = (): UserProfile | null => {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    return raw ? (JSON.parse(raw) as UserProfile) : null;
+  } catch {
+    return null;
+  }
+};
+
+const setPreviewSession = (user: UserProfile | null) => {
+  try {
+    if (user) localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // ignore storage errors
+  }
+  notify(user);
 };
 
 const readGuestSession = (): UserProfile | null => {
@@ -119,13 +161,31 @@ const hashPassword = async (password: string): Promise<string> => {
     .join('');
 };
 
-const setPreviewSession = (user: UserProfile | null) => {
-  if (user) localStorage.setItem(SESSION_KEY, JSON.stringify(user));
-  else localStorage.removeItem(SESSION_KEY);
-  notify(user);
-};
-
 const strip = ({ passwordHash: _ignored, ...profile }: StoredAccount): UserProfile => profile;
+
+async function syncGuestPortfolioToCloud(guestId: string, guestBudget: number, targetUserId: string) {
+  const guestPortfolio = loadPaperPortfolio(guestId, guestBudget || 1000);
+  migratePaperPortfolio(guestId, targetUserId);
+  writeGuestSession(null);
+
+  try {
+    const ws = await fetchCloudWorkspace();
+    const hasCloudPositions = Boolean(
+      ws?.portfolio && (ws.portfolio.positions.length > 0 || ws.portfolio.closedTrades.length > 0)
+    );
+    const hasGuestProgress =
+      guestPortfolio.positions.length > 0 ||
+      guestPortfolio.closedTrades.length > 0 ||
+      guestPortfolio.startingBudget !== 1000;
+
+    if (!ws?.portfolio || (!hasCloudPositions && hasGuestProgress)) {
+      await saveCloudPortfolio(guestPortfolio);
+      savePaperPortfolio(targetUserId, guestPortfolio);
+    }
+  } catch (err) {
+    console.error('Guest portfolio sync notice:', err);
+  }
+}
 
 /* ------------------------------ Public API ------------------------------- */
 
@@ -133,22 +193,46 @@ export async function getCurrentUser(): Promise<UserProfile | null> {
   if (supabase) {
     const { data } = await supabase.auth.getSession();
     if (data.session?.user) {
-      return fromSupabaseUser(data.session.user);
+      const base = fromSupabaseUser(data.session.user);
+      try {
+        const ws = await fetchCloudWorkspace();
+        if (ws?.portfolio) savePaperPortfolio(base.id, ws.portfolio);
+        if (ws?.profile) {
+          return {
+            ...base,
+            fullName: ws.profile.fullName || base.fullName,
+            plan: isPlanId(ws.profile.plan) ? ws.profile.plan : base.plan,
+            startingBudget: ws.profile.startingBudget || base.startingBudget,
+          };
+        }
+      } catch {
+        // table may not be created yet; fall back cleanly to auth metadata
+      }
+      return base;
     }
     return readGuestSession();
   }
+
+  // Local browser email/password session takes precedence if present
+  const localAccount = readPreviewSession();
+  if (localAccount) return localAccount;
+
+  // Or existing Google sign-in session (if user clicked Continue with Google)
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (raw) return JSON.parse(raw) as UserProfile;
+    await auth.authStateReady();
+    if (auth.currentUser) {
+      return fromFirebaseUser(auth.currentUser);
+    }
   } catch {
     // ignore
   }
+
   return readGuestSession();
 }
 
-/** Calls `fn` whenever someone enters guest mode, logs in, or logs out. */
 export function onAuthChange(fn: Listener): () => void {
   listeners.add(fn);
+
   if (supabase) {
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user) {
@@ -162,8 +246,16 @@ export function onAuthChange(fn: Listener): () => void {
       data.subscription.unsubscribe();
     };
   }
+
+  const unsubFb = onAuthStateChanged(auth, (fbUser) => {
+    if (fbUser) {
+      fn(fromFirebaseUser(fbUser));
+    }
+  });
+
   return () => {
     listeners.delete(fn);
+    unsubFb();
   };
 }
 
@@ -182,7 +274,11 @@ export function enterGuestMode(startingBudget = 1000, plan: PlanId = DEFAULT_PLA
   }
 
   const guest: UserProfile = {
-    id: 'guest_' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID().slice(0, 10) : Math.random().toString(36).slice(2, 10)),
+    id:
+      'guest_' +
+      (typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID().slice(0, 10)
+        : Math.random().toString(36).slice(2, 10)),
     email: '',
     fullName: 'Guest Trader',
     plan,
@@ -200,7 +296,15 @@ export function updateProfileBudget(user: UserProfile, startingBudget: number): 
   if (user.isGuest) {
     writeGuestSession(updated);
     notify(updated);
-  } else if (!supabase) {
+    return updated;
+  }
+
+  if (supabase || auth.currentUser) {
+    void updateCloudProfile({ startingBudget }).catch((err) =>
+      console.error('Profile budget sync notice:', err)
+    );
+    notify(updated);
+  } else {
     setPreviewSession(updated);
   }
   return updated;
@@ -216,14 +320,15 @@ export interface SignUpInput {
 
 export interface SignUpResult {
   user: UserProfile | null;
-  /** True when Supabase wants the person to click a link in their email first. */
   needsEmailConfirmation: boolean;
 }
 
 export async function signUp(input: SignUpInput): Promise<SignUpResult> {
   const email = input.email.trim().toLowerCase();
   const fullName = input.fullName.trim();
-  if (input.password.length < 8) throw new Error('Your password needs at least 8 characters.');
+  if (input.password.length < 8) {
+    throw new Error('Your password needs at least 8 characters.');
+  }
 
   const activeGuest = readGuestSession();
   const budget = input.startingBudget || activeGuest?.startingBudget || 1000;
@@ -241,16 +346,27 @@ export async function signUp(input: SignUpInput): Promise<SignUpResult> {
     if (data.user && data.user.identities && data.user.identities.length === 0) {
       throw new Error(friendlyError('already registered'));
     }
-    if (data.user && activeGuest) {
-      migratePaperPortfolio(activeGuest.id, data.user.id);
+    if (!data.session) {
+      if (data.user && activeGuest) {
+        migratePaperPortfolio(activeGuest.id, data.user.id);
+      }
+      return { user: null, needsEmailConfirmation: true };
     }
-    if (!data.session) return { user: null, needsEmailConfirmation: true };
-    writeGuestSession(null);
+
     const created = fromSupabaseUser(data.session.user);
+    void updateCloudProfile({ fullName: created.fullName, plan: created.plan, startingBudget: budget }).catch(
+      () => {}
+    );
+    if (activeGuest) {
+      await syncGuestPortfolioToCloud(activeGuest.id, activeGuest.startingBudget || budget, created.id);
+    } else {
+      writeGuestSession(null);
+    }
     notify(created);
     return { user: created, needsEmailConfirmation: false };
   }
 
+  // Local browser account (zero billing or external keys required)
   const accounts = readAccounts();
   if (accounts[email]) throw new Error(friendlyError('already registered'));
   const account: StoredAccount = {
@@ -281,14 +397,16 @@ export async function logIn(emailInput: string, password: string): Promise<UserP
   if (supabase) {
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw new Error(friendlyError(error.message));
+    const loggedIn = fromSupabaseUser(data.user);
     if (activeGuest) {
-      migratePaperPortfolio(activeGuest.id, data.user.id);
+      await syncGuestPortfolioToCloud(activeGuest.id, activeGuest.startingBudget || 1000, loggedIn.id);
+    } else {
       writeGuestSession(null);
     }
-    const loggedIn = fromSupabaseUser(data.user);
     notify(loggedIn);
     return loggedIn;
   }
+
   const account = readAccounts()[email];
   if (!account || account.passwordHash !== (await hashPassword(password))) {
     throw new Error(friendlyError('invalid login'));
@@ -302,10 +420,61 @@ export async function logIn(emailInput: string, password: string): Promise<UserP
   return user;
 }
 
+export async function signInWithGoogle(options?: {
+  plan?: PlanId;
+  startingBudget?: number;
+}): Promise<UserProfile> {
+  const activeGuest = readGuestSession();
+  try {
+    const cred = await signInWithGooglePopup();
+    const fbUser = cred.user;
+    let profile = fromFirebaseUser(fbUser, {
+      plan: options?.plan,
+      startingBudget: options?.startingBudget || activeGuest?.startingBudget,
+    });
+
+    try {
+      const ws = await fetchCloudWorkspace();
+      if (ws?.profile) {
+        profile = {
+          ...profile,
+          fullName: ws.profile.fullName || profile.fullName,
+          plan: isPlanId(ws.profile.plan) ? ws.profile.plan : profile.plan,
+          startingBudget: ws.profile.startingBudget || profile.startingBudget,
+        };
+      }
+      if (options?.plan && isPlanId(options.plan)) {
+        await updateCloudProfile({
+          plan: options.plan,
+          startingBudget: options.startingBudget || activeGuest?.startingBudget || profile.startingBudget,
+        });
+      }
+    } catch (err) {
+      console.error('Workspace sync notice:', err);
+    }
+
+    if (activeGuest) {
+      await syncGuestPortfolioToCloud(activeGuest.id, activeGuest.startingBudget || 1000, fbUser.uid);
+    }
+
+    notify(profile);
+    return profile;
+  } catch (err: any) {
+    throw new Error(friendlyError(err?.code || err?.message || 'Unable to sign in with Google.'));
+  }
+}
+
 export async function logOut(): Promise<void> {
   writeGuestSession(null);
   if (supabase) {
     await supabase.auth.signOut();
+  }
+  if (auth.currentUser) {
+    try {
+      await firebaseLogOut();
+    } catch {
+      // ignore
+    }
   }
   setPreviewSession(null);
 }

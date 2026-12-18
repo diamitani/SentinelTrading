@@ -9,6 +9,7 @@ import express from 'express';
 import { quotesRouter } from './quotesRouter.ts';
 import { askRouter } from './askRouter.ts';
 import { marketRouter } from './marketRouter.ts';
+import { cloudRouter } from './cloudRouter.ts';
 
 const app = express();
 
@@ -26,6 +27,7 @@ app.use((_req, res, next) => {
 app.use(quotesRouter);
 app.use(askRouter);
 app.use(marketRouter);
+app.use(cloudRouter);
 
 // Export for Vercel serverless & local server.ts
 export default app;

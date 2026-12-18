@@ -17,6 +17,7 @@ import {
   linkConsumerBroker,
   computePortfolioSummary,
 } from '../services/paperPortfolioService';
+import { fetchCloudPortfolio, saveCloudPortfolio } from '../services/cloudSyncService';
 import { WelcomeCard } from './WelcomeCard';
 import {
   MarketReport,
@@ -99,9 +100,44 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
   // Interactive Ticker Detail Drawer (live Yahoo chart + Exa/RSS news + 1-click paper trade)
   const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
 
+  const persistPortfolio = useCallback(
+    (next: PaperPortfolioState) => {
+      savePaperPortfolio(user.id, next);
+      if (!user.isGuest) {
+        void saveCloudPortfolio(next).catch((err) =>
+          console.error('Could not sync paper portfolio:', err)
+        );
+      }
+    },
+    [user.id, user.isGuest]
+  );
+
   useEffect(() => {
-    setPaperPortfolio(loadPaperPortfolio(user.id, user.startingBudget || 1000));
-  }, [user.id, user.startingBudget]);
+    const local = loadPaperPortfolio(user.id, user.startingBudget || 1000);
+    setPaperPortfolio(local);
+    if (user.isGuest) return;
+
+    let cancelled = false;
+    fetchCloudPortfolio()
+      .then((cloud) => {
+        if (cancelled) return;
+        if (cloud) {
+          savePaperPortfolio(user.id, cloud);
+          setPaperPortfolio(cloud);
+        } else {
+          void saveCloudPortfolio(local).catch((err) =>
+            console.error('Could not initialize saved paper portfolio:', err)
+          );
+        }
+      })
+      .catch((err) => {
+        console.error('Could not load saved paper portfolio:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user.id, user.isGuest, user.startingBudget]);
 
   // Strategy Wizard Modal state
   const [isWizardOpen, setIsWizardOpen] = useState<boolean>(false);
@@ -112,7 +148,7 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
   // Shared live research engine (Ask Sentinel page + floating assistant)
-  const research = useResearch();
+  const research = useResearch({ userId: user.id, isCloudUser: !user.isGuest });
   const [pendingQuery, setPendingQuery] = useState<{ query: string; focus: ResearchFocus } | null>(null);
   const [disclosuresOpen, setDisclosuresOpen] = useState(false);
   const [paperTrade, setPaperTrade] = useState<any | null>(null);
@@ -164,7 +200,7 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
         });
         setPaperPortfolio((prev) => {
           const { nextState } = applyLiveQuotesToPortfolio(prev, quoteMap);
-          savePaperPortfolio(user.id, nextState);
+          persistPortfolio(nextState);
           return nextState;
         });
         if (!silent) {
@@ -181,7 +217,7 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
         setIsRefreshingPrices(false);
       }
     },
-    [paperPortfolio.positions, user.id, showToast]
+    [paperPortfolio.positions, persistPortfolio, showToast]
   );
 
   // Auto-sync live prices once when the user opens the app with existing positions
@@ -278,7 +314,7 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
 
   const handleSelectBudget = (amount: number) => {
     const next = resetPaperBudget(paperPortfolio, amount, true);
-    savePaperPortfolio(user.id, next);
+    persistPortfolio(next);
     updateProfileBudget(user, amount);
     setPaperPortfolio(next);
     showToast(`Virtual paper portfolio set to $${amount.toLocaleString()}.`);
@@ -290,7 +326,7 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
       showToast('Could not close position.');
       return;
     }
-    savePaperPortfolio(user.id, nextState);
+    persistPortfolio(nextState);
     setPaperPortfolio(nextState);
     const sign = closedTrade.realizedPnL >= 0 ? '+' : '-';
     showToast(
@@ -300,7 +336,7 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
 
   const handleLinkConsumerBroker = (brokerName: string) => {
     const next = linkConsumerBroker(paperPortfolio, brokerName);
-    savePaperPortfolio(user.id, next);
+    persistPortfolio(next);
     setPaperPortfolio(next);
     showToast(`Active broker tracker switched to ${brokerName}.`);
   };
@@ -323,7 +359,7 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
         },
         dollarAmount
       );
-      savePaperPortfolio(user.id, next);
+      persistPortfolio(next);
       setPaperPortfolio(next);
       const shares = (dollarAmount / price).toFixed(3);
       showToast(
