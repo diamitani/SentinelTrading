@@ -8,10 +8,10 @@ import { InlineDisclaimer } from './compliance/Compliance';
 type ResearchApi = ReturnType<typeof useResearch>;
 
 const STARTERS: { icon: React.ElementType; label: string; query: string; focus: ResearchFocus }[] = [
-  { icon: Landmark, label: 'Macro', query: 'What are markets expecting from the next Fed meeting, and why?', focus: 'macro' },
-  { icon: Factory, label: 'Commodities', query: 'How could rising beverage-can demand affect aluminum prices and producers?', focus: 'commodities' },
-  { icon: TrendingUp, label: 'Stocks', query: 'What are the main bull and bear cases for semiconductor stocks right now?', focus: 'equities' },
-  { icon: FileSearch, label: 'Filings', query: 'What should I look for first when reading a company 10-K?', focus: 'filings' },
+  { icon: Landmark, label: 'Fed & Bonds', query: 'Walk me through today’s Fed and US Treasury news — which ETFs or sectors are on your radar and why?', focus: 'macro' },
+  { icon: TrendingUp, label: 'Picking Stocks', query: 'How would you narrow down today’s AI and cybersecurity headlines into 3 watchlist ideas without chasing hype?', focus: 'equities' },
+  { icon: Factory, label: 'Event Ripples', query: 'Break down a real supply-chain or commodity headline today and show me which names you’d watch vs. skip.', focus: 'commodities' },
+  { icon: FileSearch, label: 'Budget Fit', query: 'If I’m starting with $1,000, how do you think through balancing stocks, bonds, and risk right now?', focus: 'all' },
 ];
 
 function timeAgo(ts: number) {
@@ -78,7 +78,8 @@ export const ResearchView: React.FC<{
   research: ResearchApi;
   pendingQuery?: { query: string; focus: ResearchFocus } | null;
   onPendingConsumed?: () => void;
-}> = ({ research, pendingQuery, onPendingConsumed }) => {
+  onSelectTicker?: (ticker: string) => void;
+}> = ({ research, pendingQuery, onPendingConsumed, onSelectTicker }) => {
   const { activeThread, ask, stop, regenerate, isStreaming } = research;
   const [focus, setFocus] = useState<ResearchFocus>('all');
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -150,10 +151,10 @@ export const ResearchView: React.FC<{
               <MessageSquareText className="w-6 h-6" />
             </div>
             <h1 className="mt-5 text-center text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900">
-              What do you want to research?
+              Let&apos;s talk through the market.
             </h1>
             <p className="mt-2 text-center text-sm text-slate-500 max-w-md">
-              Ask about any market, company or economic trend. Every answer shows its sources so you can check the facts.
+              Ask me how I&apos;m reading a breaking headline, why certain picks make the shortlist, or what could go wrong. I&apos;ll show my thinking and sources step by step.
             </p>
             <div className="mt-8 w-full">
               <Composer
@@ -197,6 +198,7 @@ export const ResearchView: React.FC<{
                     isLast={i === activeThread.turns.length - 1}
                     onFollowUp={(q) => ask(q, turn.focus)}
                     onRegenerate={turn.status === 'streaming' ? undefined : () => regenerate(turn.id)}
+                    onSelectTicker={onSelectTicker}
                   />
                 </div>
               ))}

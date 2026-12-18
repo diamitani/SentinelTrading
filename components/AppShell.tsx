@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   fetchMarketAnalysis,
+  fetchLiveQuotesBatch,
   submitPalThesis,
   executeRostrHarness,
 } from '../services/geminiService';
@@ -11,7 +12,7 @@ import {
   savePaperPortfolio,
   placePaperTrade,
   closePaperPosition,
-  simulatePriceRefresh,
+  applyLiveQuotesToPortfolio,
   resetPaperBudget,
   linkConsumerBroker,
   computePortfolioSummary,
@@ -27,15 +28,14 @@ import { Dashboard } from './Dashboard';
 import { Arbitrage100Grid } from './Arbitrage100Grid';
 import { OmnichannelHypothesisView } from './OmnichannelHypothesisView';
 import { GrowthSimulatorView } from './GrowthSimulatorView';
-import { BackendQaView } from './BackendQaView';
 import { PalRuntimeView } from './PalRuntimeView';
 import { PlaidPortfolioView } from './PlaidPortfolioView';
 import { AnalysisView } from './AnalysisView';
 import { ChatAssistant } from './ChatAssistant';
 import { NewsTicker } from './NewsTicker';
 import { HypothesisWizardModal } from './HypothesisWizardModal';
-import { AgentSandboxComposioView } from './AgentSandboxComposioView';
 import { ResearchView } from './ResearchView';
+import { TickerDrawer } from './TickerDrawer';
 import { useResearch } from './research/useResearch';
 import { ResearchFocus } from '../services/answerEngine';
 import {
@@ -69,16 +69,6 @@ const SECONDARY_NAV_ITEMS: { id: AppView; label: string; description: string }[]
     label: 'Market Intel',
     description: 'Macro risks, breaking news & sector sentiment',
   },
-  {
-    id: AppView.AGENT_SANDBOX,
-    label: 'Agent Sandbox',
-    description: 'Test research skills & connected feeds',
-  },
-  {
-    id: AppView.BACKEND_QA,
-    label: 'Security & QA',
-    description: 'Data security & system checks',
-  },
 ];
 
 const ALL_NAV_ITEMS: { id: AppView; label: string }[] = [
@@ -104,6 +94,10 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
   const [paperPortfolio, setPaperPortfolio] = useState<PaperPortfolioState>(() =>
     loadPaperPortfolio(user.id, user.startingBudget || 1000)
   );
+  const [isRefreshingPrices, setIsRefreshingPrices] = useState<boolean>(false);
+
+  // Interactive Ticker Detail Drawer (live Yahoo chart + Exa/RSS news + 1-click paper trade)
+  const [selectedTicker, setSelectedTicker] = useState<string | null>(null);
 
   useEffect(() => {
     setPaperPortfolio(loadPaperPortfolio(user.id, user.startingBudget || 1000));
@@ -123,15 +117,81 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
   const [disclosuresOpen, setDisclosuresOpen] = useState(false);
   const [paperTrade, setPaperTrade] = useState<any | null>(null);
 
-  const showToast = (msg: string, ms = 5000) => {
+  const showToast = useCallback((msg: string, ms = 5000) => {
     setExecutionBanner(msg);
     setTimeout(() => setExecutionBanner((prev) => (prev === msg ? null : prev)), ms);
-  };
+  }, []);
 
-  const askSentinel = (query: string, focus: ResearchFocus = 'all') => {
-    setPendingQuery({ query, focus });
-    navigateTo(AppView.RESEARCH);
-  };
+  const navigateTo = useCallback((targetView: AppView) => {
+    setView(targetView);
+    setMobileMenuOpen(false);
+    setMoreMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const askSentinel = useCallback(
+    (query: string, focus: ResearchFocus = 'all') => {
+      setPendingQuery({ query, focus });
+      navigateTo(AppView.RESEARCH);
+    },
+    [navigateTo]
+  );
+
+  // Sync live Yahoo Finance quotes + 5D sparklines into virtual paper portfolio
+  const syncLivePortfolioPrices = useCallback(
+    async (silent = false) => {
+      const tickers: string[] = Array.from(
+        new Set<string>(
+          paperPortfolio.positions
+            .map((p) => p.ticker.toUpperCase())
+            .filter((tk) => Boolean(tk) && !tk.startsWith('POLY-'))
+        )
+      );
+      if (tickers.length === 0) {
+        if (!silent) showToast('Add a stock or ETF paper position first to sync live quotes.');
+        return;
+      }
+      setIsRefreshingPrices(true);
+      try {
+        const res = await fetchLiveQuotesBatch(tickers);
+        const quoteMap: Record<string, { price: number; changePct?: number; sparkline?: number[] }> = {};
+        Object.values(res.quotes || {}).forEach((q) => {
+          quoteMap[q.symbol.toUpperCase()] = {
+            price: q.price,
+            changePct: q.changePct,
+            sparkline: q.sparkline,
+          };
+        });
+        setPaperPortfolio((prev) => {
+          const { nextState } = applyLiveQuotesToPortfolio(prev, quoteMap);
+          savePaperPortfolio(user.id, nextState);
+          return nextState;
+        });
+        if (!silent) {
+          const count = Object.keys(quoteMap).length;
+          showToast(
+            count > 0
+              ? `Synced live Yahoo Finance quotes for ${count} open position${count === 1 ? '' : 's'}.`
+              : 'Quotes checked — no updates returned right now.'
+          );
+        }
+      } catch (err: any) {
+        if (!silent) showToast(err?.message || 'Unable to sync live quotes right now.');
+      } finally {
+        setIsRefreshingPrices(false);
+      }
+    },
+    [paperPortfolio.positions, user.id, showToast]
+  );
+
+  // Auto-sync live prices once when the user opens the app with existing positions
+  const didInitialPriceSync = useRef(false);
+  useEffect(() => {
+    if (!didInitialPriceSync.current && paperPortfolio.positions.length > 0) {
+      didInitialPriceSync.current = true;
+      void syncLivePortfolioPrices(true);
+    }
+  }, [paperPortfolio.positions.length, syncLivePortfolioPrices]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -152,13 +212,6 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
-
-  const navigateTo = (targetView: AppView) => {
-    setView(targetView);
-    setMobileMenuOpen(false);
-    setMoreMenuOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
 
   useEffect(() => {
     const loadData = async () => {
@@ -231,13 +284,6 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
     showToast(`Virtual paper portfolio set to $${amount.toLocaleString()}.`);
   };
 
-  const handleRefreshPaperPrices = () => {
-    const next = simulatePriceRefresh(paperPortfolio);
-    savePaperPortfolio(user.id, next);
-    setPaperPortfolio(next);
-    showToast('Paper portfolio prices updated.');
-  };
-
   const handleClosePaperPosition = (positionId: string) => {
     const { nextState, closedTrade } = closePaperPosition(paperPortfolio, positionId);
     if (!closedTrade) {
@@ -295,9 +341,9 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
 
   if (error) {
     return (
-      <div className="h-screen w-full bg-[#FAFAF9] flex items-center justify-center text-slate-800 font-sans">
+      <div className="h-screen w-full bg-slate-50 flex items-center justify-center text-slate-800 font-sans">
         <div className="text-center p-8 border border-slate-200 bg-white rounded-2xl max-w-md">
-          <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-4 font-bold text-xl">
+          <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-4 font-bold text-xl">
             !
           </div>
           <h1 className="text-xl font-bold mb-2 text-slate-900">Something went wrong</h1>
@@ -319,7 +365,7 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
   const summary = computePortfolioSummary(paperPortfolio);
 
   return (
-    <div className="min-h-screen bg-[#FAFAF9] text-slate-900 font-sans selection:bg-blue-100 selection:text-blue-900 flex flex-col">
+    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans selection:bg-blue-100 selection:text-blue-900 flex flex-col">
       {/* 3-Zone Top Navigation Bar */}
       <header className="border-b border-slate-200 bg-white/95 backdrop-blur-md sticky top-0 z-40">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 lg:gap-6">
@@ -370,7 +416,7 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
                     : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
                 }`}
               >
-                <span>Tools &amp; Data</span>
+                <span>Tools</span>
                 <svg
                   className={`w-3.5 h-3.5 transition-transform duration-150 ${
                     moreMenuOpen ? 'rotate-180' : ''
@@ -588,7 +634,8 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
           <Dashboard
             report={report}
             paperPortfolio={paperPortfolio}
-            onRefreshPaperPrices={handleRefreshPaperPrices}
+            isRefreshingPaperPrices={isRefreshingPrices}
+            onRefreshPaperPrices={() => void syncLivePortfolioPrices(false)}
             onClosePosition={handleClosePaperPosition}
             onOpenWizard={() => setIsWizardOpen(true)}
             onNavigateTo100Trades={() => navigateTo(AppView.ARBITRAGE_100)}
@@ -596,6 +643,7 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
             onNavigateToFeeds={() => navigateTo(AppView.OMNICHANNEL_HYPOTHESIS)}
             onAsk={askSentinel}
             onPaperTrade={(t) => handleExecuteTrade(t)}
+            onSelectTicker={setSelectedTicker}
             onOpenDisclosures={() => setDisclosuresOpen(true)}
           />
         )}
@@ -604,18 +652,14 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
             research={research}
             pendingQuery={pendingQuery}
             onPendingConsumed={() => setPendingQuery(null)}
+            onSelectTicker={setSelectedTicker}
           />
         )}
         {view === AppView.ARBITRAGE_100 && (
           <Arbitrage100Grid
             recommendations={report.recommendations}
             onExecuteTrade={handleExecuteTrade}
-            onOpenWizard={() => setIsWizardOpen(true)}
-          />
-        )}
-        {view === AppView.AGENT_SANDBOX && (
-          <AgentSandboxComposioView
-            report={report}
+            onSelectTicker={setSelectedTicker}
             onOpenWizard={() => setIsWizardOpen(true)}
           />
         )}
@@ -633,7 +677,6 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
         {view === AppView.GROWTH_10X && (
           <GrowthSimulatorView onDeployToArbitrage={() => setView(AppView.ARBITRAGE_100)} />
         )}
-        {view === AppView.BACKEND_QA && <BackendQaView />}
         {view === AppView.PAL_RUNTIME && (
           <PalRuntimeView
             palSession={report.palSession}
@@ -646,10 +689,12 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
         {view === AppView.PLAID_PORTFOLIO && (
           <PlaidPortfolioView
             portfolio={paperPortfolio}
+            isRefreshingPrices={isRefreshingPrices}
             onSelectBudget={handleSelectBudget}
-            onRefreshPrices={handleRefreshPaperPrices}
+            onRefreshPrices={() => void syncLivePortfolioPrices(false)}
             onClosePosition={handleClosePaperPosition}
             onLinkBroker={handleLinkConsumerBroker}
+            onSelectTicker={setSelectedTicker}
             onBrowseIdeas={() => navigateTo(AppView.ARBITRAGE_100)}
           />
         )}
@@ -658,8 +703,26 @@ export const AppShell: React.FC<AppShellProps> = ({ user, onSignOut, onOpenUpgra
 
       {/* Floating research assistant (hidden on the full Ask Sentinel page) */}
       {view !== AppView.RESEARCH && (
-        <ChatAssistant research={research} onOpenFull={() => navigateTo(AppView.RESEARCH)} />
+        <ChatAssistant
+          research={research}
+          onOpenFull={() => navigateTo(AppView.RESEARCH)}
+          onSelectTicker={setSelectedTicker}
+        />
       )}
+
+      {/* Interactive Live Ticker Drawer (5D/1M/3M chart, Exa AI + RSS news, 1-click paper trade) */}
+      <TickerDrawer
+        symbol={selectedTicker}
+        onClose={() => setSelectedTicker(null)}
+        onPaperTrade={(trade) => {
+          setSelectedTicker(null);
+          handleExecuteTrade(trade);
+        }}
+        onAskSentinel={(query, focus) => {
+          setSelectedTicker(null);
+          askSentinel(query, focus);
+        }}
+      />
 
       <PaperTradeConfirm
         trade={paperTrade}

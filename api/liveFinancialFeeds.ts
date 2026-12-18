@@ -724,3 +724,210 @@ export function searchLiveLeadsForQuery(snapshot: LiveMarketSnapshot, query: str
   const top = scored.filter((x) => x.score > 0).slice(0, limit).map((x) => x.story);
   return top.length >= 3 ? top : [...top, ...snapshot.stories.slice(0, limit - top.length)];
 }
+
+// ============================================================================
+// ON-DEMAND LIVE QUOTES (WITH 5D SPARKLINES) & INTERACTIVE TICKER HISTORY
+// ============================================================================
+export interface LiveQuoteWithSparkline extends LiveQuote {
+  sparkline: number[];
+  dayHigh?: number;
+  dayLow?: number;
+  previousClose?: number;
+  volume?: number;
+  exchange?: string;
+}
+
+export interface TickerHistoryPoint {
+  date: string;
+  label: string;
+  price: number;
+  volume?: number;
+}
+
+export interface TickerHistoryResponse {
+  symbol: string;
+  name: string;
+  price: number;
+  previousClose: number;
+  change: number;
+  changePct: number;
+  currency: string;
+  exchange?: string;
+  marketState?: string;
+  dayHigh?: number;
+  dayLow?: number;
+  fiftyTwoWeekHigh?: number;
+  fiftyTwoWeekLow?: number;
+  volume?: number;
+  range: '5d' | '1mo' | '3mo';
+  points: TickerHistoryPoint[];
+  fetchedAt: string;
+}
+
+const VALID_SYMBOL_RE = /^[A-Z0-9.=^-]{1,12}$/;
+const QUOTE_CACHE_TTL_MS = 2 * 60 * 1000;
+const quoteDetailCache = new Map<string, { expiresAt: number; data: LiveQuoteWithSparkline }>();
+const historyCache = new Map<string, { expiresAt: number; data: TickerHistoryResponse }>();
+
+export function sanitizeTickerSymbol(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().toUpperCase().replace(/^\$/, '');
+  if (!cleaned || !VALID_SYMBOL_RE.test(cleaned)) return null;
+  // Skip synthetic Polymarket placeholders (POLY-1, etc.)
+  if (/^(POLY|KALSHI)-/i.test(cleaned)) return null;
+  return cleaned;
+}
+
+async function fetchSingleYahooDetail(symbol: string): Promise<LiveQuoteWithSparkline | null> {
+  const cached = quoteDetailCache.get(symbol);
+  if (cached && Date.now() < cached.expiresAt) return cached.data;
+
+  try {
+    const resp = await fetch(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`,
+      { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(4000) }
+    );
+    if (!resp.ok) return null;
+    const json: any = await resp.json();
+    const result = json?.chart?.result?.[0];
+    const meta = result?.meta;
+    if (!meta || typeof meta.regularMarketPrice !== 'number') return null;
+
+    const closesRaw: unknown[] = result?.indicators?.quote?.[0]?.close || [];
+    const sparkline = closesRaw
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+      .map((v) => Number(v.toFixed(2)));
+
+    const price = Number(meta.regularMarketPrice);
+    const prev = Number(meta.previousClose || meta.chartPreviousClose || price);
+    const changePct = prev > 0 ? Number((((price - prev) / prev) * 100).toFixed(2)) : 0;
+
+    const known = QUOTE_SYMBOLS.find((q) => q.symbol === symbol);
+    const detail: LiveQuoteWithSparkline = {
+      symbol,
+      name: String(meta.shortName || meta.longName || known?.name || symbol),
+      price: Number(price.toFixed(2)),
+      changePct,
+      currency: String(meta.currency || 'USD'),
+      category: known?.category || 'Equities',
+      marketState: meta.marketState ? String(meta.marketState) : undefined,
+      dayHigh: typeof meta.regularMarketDayHigh === 'number' ? Number(meta.regularMarketDayHigh.toFixed(2)) : undefined,
+      dayLow: typeof meta.regularMarketDayLow === 'number' ? Number(meta.regularMarketDayLow.toFixed(2)) : undefined,
+      previousClose: Number(prev.toFixed(2)),
+      volume: typeof meta.regularMarketVolume === 'number' ? meta.regularMarketVolume : undefined,
+      exchange: meta.exchangeName ? String(meta.exchangeName) : undefined,
+      sparkline: sparkline.length >= 2 ? sparkline : [Number(prev.toFixed(2)), Number(price.toFixed(2))],
+    };
+
+    if (quoteDetailCache.size > 200) {
+      const oldest = quoteDetailCache.keys().next().value;
+      if (oldest) quoteDetailCache.delete(oldest);
+    }
+    quoteDetailCache.set(symbol, { expiresAt: Date.now() + QUOTE_CACHE_TTL_MS, data: detail });
+    return detail;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchLiveQuotesBatch(rawSymbols: string[]): Promise<Record<string, LiveQuoteWithSparkline>> {
+  const unique = Array.from(
+    new Set(
+      rawSymbols
+        .map((s) => sanitizeTickerSymbol(s))
+        .filter((s): s is string => Boolean(s))
+    )
+  ).slice(0, 25);
+
+  const settled = await Promise.all(unique.map((sym) => fetchSingleYahooDetail(sym)));
+  const out: Record<string, LiveQuoteWithSparkline> = {};
+  for (const item of settled) {
+    if (item) out[item.symbol] = item;
+  }
+  return out;
+}
+
+export async function fetchTickerHistory(
+  rawSymbol: string,
+  range: '5d' | '1mo' | '3mo' = '1mo'
+): Promise<TickerHistoryResponse | null> {
+  const symbol = sanitizeTickerSymbol(rawSymbol);
+  if (!symbol) return null;
+
+  const safeRange: '5d' | '1mo' | '3mo' = range === '5d' || range === '3mo' ? range : '1mo';
+  const cacheKey = `${symbol}:${safeRange}`;
+  const cached = historyCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) return cached.data;
+
+  const interval = safeRange === '5d' ? '1h' : '1d';
+  try {
+    const resp = await fetch(
+      `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&range=${safeRange}`,
+      { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(4500) }
+    );
+    if (!resp.ok) return null;
+    const json: any = await resp.json();
+    const result = json?.chart?.result?.[0];
+    const meta = result?.meta;
+    if (!meta || typeof meta.regularMarketPrice !== 'number') return null;
+
+    const timestamps: number[] = Array.isArray(result?.timestamp) ? result.timestamp : [];
+    const closes: Array<number | null> = result?.indicators?.quote?.[0]?.close || [];
+    const volumes: Array<number | null> = result?.indicators?.quote?.[0]?.volume || [];
+
+    const points: TickerHistoryPoint[] = [];
+    for (let i = 0; i < timestamps.length; i++) {
+      const c = closes[i];
+      if (typeof c !== 'number' || !Number.isFinite(c)) continue;
+      const d = new Date(timestamps[i] * 1000);
+      const label =
+        safeRange === '5d'
+          ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) +
+            ' ' +
+            d.toLocaleTimeString('en-US', { hour: 'numeric' })
+          : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      points.push({
+        date: d.toISOString(),
+        label,
+        price: Number(c.toFixed(2)),
+        volume: typeof volumes[i] === 'number' ? Number(volumes[i]) : undefined,
+      });
+    }
+
+    const price = Number(meta.regularMarketPrice);
+    const previousClose = Number(meta.previousClose || meta.chartPreviousClose || price);
+    const change = Number((price - previousClose).toFixed(2));
+    const changePct = previousClose > 0 ? Number(((change / previousClose) * 100).toFixed(2)) : 0;
+    const known = QUOTE_SYMBOLS.find((q) => q.symbol === symbol);
+
+    const payload: TickerHistoryResponse = {
+      symbol,
+      name: String(meta.shortName || meta.longName || known?.name || symbol),
+      price: Number(price.toFixed(2)),
+      previousClose: Number(previousClose.toFixed(2)),
+      change,
+      changePct,
+      currency: String(meta.currency || 'USD'),
+      exchange: meta.exchangeName ? String(meta.exchangeName) : undefined,
+      marketState: meta.marketState ? String(meta.marketState) : undefined,
+      dayHigh: typeof meta.regularMarketDayHigh === 'number' ? Number(meta.regularMarketDayHigh.toFixed(2)) : undefined,
+      dayLow: typeof meta.regularMarketDayLow === 'number' ? Number(meta.regularMarketDayLow.toFixed(2)) : undefined,
+      fiftyTwoWeekHigh: typeof meta.fiftyTwoWeekHigh === 'number' ? Number(meta.fiftyTwoWeekHigh.toFixed(2)) : undefined,
+      fiftyTwoWeekLow: typeof meta.fiftyTwoWeekLow === 'number' ? Number(meta.fiftyTwoWeekLow.toFixed(2)) : undefined,
+      volume: typeof meta.regularMarketVolume === 'number' ? meta.regularMarketVolume : undefined,
+      range: safeRange,
+      points,
+      fetchedAt: new Date().toISOString(),
+    };
+
+    if (historyCache.size > 150) {
+      const oldest = historyCache.keys().next().value;
+      if (oldest) historyCache.delete(oldest);
+    }
+    historyCache.set(cacheKey, { expiresAt: Date.now() + QUOTE_CACHE_TTL_MS, data: payload });
+    return payload;
+  } catch {
+    return null;
+  }
+}
+

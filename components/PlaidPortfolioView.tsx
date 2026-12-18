@@ -10,11 +10,13 @@ import { InlineDisclaimer, SimulatedBadge } from './compliance/Compliance';
 
 interface PlaidPortfolioViewProps {
   portfolio: PaperPortfolioState;
+  isRefreshingPrices?: boolean;
   onSelectBudget: (amount: number) => void;
   onRefreshPrices: () => void;
   onClosePosition: (positionId: string) => void;
   onLinkBroker: (name: string) => void;
   onBrowseIdeas: () => void;
+  onSelectTicker?: (ticker: string) => void;
 }
 
 const usd = (n: number, digits = 2) =>
@@ -25,13 +27,46 @@ const usd = (n: number, digits = 2) =>
     maximumFractionDigits: digits,
   });
 
+const MiniSparkline: React.FC<{ points?: number[] }> = ({ points }) => {
+  if (!points || points.length < 2) {
+    return <span className="text-[10px] text-slate-300">—</span>;
+  }
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const span = max - min || 1;
+  const w = 64;
+  const h = 22;
+  const coords = points
+    .map((v, i) => {
+      const x = (i / (points.length - 1)) * w;
+      const y = h - 2 - ((v - min) / span) * (h - 4);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+  const isUp = points[points.length - 1] >= points[0];
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="inline-block overflow-visible" aria-hidden="true">
+      <polyline
+        fill="none"
+        stroke={isUp ? '#059669' : '#e11d48'}
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={coords}
+      />
+    </svg>
+  );
+};
+
 export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
   portfolio,
+  isRefreshingPrices = false,
   onSelectBudget,
   onRefreshPrices,
   onClosePosition,
   onLinkBroker,
   onBrowseIdeas,
+  onSelectTicker,
 }) => {
   const [selectedBroker, setSelectedBroker] = useState<string>(portfolio.linkedBroker || CONSUMER_BROKERS[0]);
   const [customBudget, setCustomBudget] = useState<string>('');
@@ -49,6 +84,11 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
     }
   };
 
+  const formattedUpdated = (() => {
+    const parsed = Date.parse(portfolio.lastUpdated || '');
+    return Number.isNaN(parsed) ? 'Just now' : new Date(parsed).toLocaleTimeString();
+  })();
+
   return (
     <div className="space-y-6 pb-16 sentinel-fade-in">
       {/* Header */}
@@ -58,26 +98,28 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
               Virtual Paper Portfolio
             </h1>
-            <SimulatedBadge label="Practice Mode · $0 Real Risk" />
+            <SimulatedBadge label="Practice Mode · Live Yahoo Prices" />
           </div>
           <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-            Practice sizing, buying, and closing ideas with realistic everyday budgets from $100 to $50,000+. Every
-            paper trade updates your virtual cash and P&amp;L automatically.
+            Practice sizing, buying, and closing ideas with realistic everyday budgets from $100 to $50,000+. Open
+            positions refresh directly against live Yahoo Finance market quotes.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
           <button
             type="button"
+            disabled={isRefreshingPrices}
             onClick={onRefreshPrices}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
           >
-            <RefreshCw className="h-3.5 w-3.5" /> Simulate Price Move
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingPrices ? 'animate-spin' : ''}`} />
+            {isRefreshingPrices ? 'Syncing live quotes…' : 'Refresh Live Prices'}
           </button>
           <button
             type="button"
             onClick={onBrowseIdeas}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
           >
             Find ideas to trade <ArrowRight className="h-3.5 w-3.5" />
           </button>
@@ -115,7 +157,7 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <div className="text-xs font-medium text-slate-500">Total Simulated P&amp;L</div>
+          <div className="text-xs font-medium text-slate-500">Total Virtual P&amp;L</div>
           <div
             className={`mt-1.5 font-mono text-2xl font-bold tabular-nums ${
               summary.totalPnL >= 0 ? 'text-emerald-600' : 'text-rose-600'
@@ -168,7 +210,7 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
                     className={`rounded-xl py-2 font-mono text-xs font-semibold tabular-nums transition-colors ${
                       active
                         ? 'bg-slate-900 text-white'
-                        : 'border border-slate-200 bg-[#FAFAF9] text-slate-700 hover:border-blue-300 hover:text-blue-700'
+                        : 'border border-slate-200 bg-slate-50 text-slate-700 hover:border-blue-300 hover:text-blue-700'
                     }`}
                   >
                     ${amt.toLocaleString()}
@@ -263,7 +305,7 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">Open Paper Positions</h2>
-                <p className="text-xs text-slate-500">Last updated {new Date(portfolio.updatedAt).toLocaleTimeString()}</p>
+                <p className="text-xs text-slate-500">Live Yahoo Finance sync · Updated {formattedUpdated}</p>
               </div>
               <span className="font-mono text-xs text-slate-500 tabular-nums">
                 {portfolio.positions.length} active
@@ -271,13 +313,14 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[600px] text-left text-xs">
+              <table className="w-full min-w-[660px] text-left text-xs">
                 <thead className="border-b border-slate-100 bg-slate-50/70 text-[11px] uppercase tracking-wide text-slate-500">
                   <tr>
                     <th className="py-3 pl-5 pr-3 font-medium">Asset</th>
+                    <th className="px-3 py-3 text-center font-medium">5D Trend</th>
                     <th className="px-3 py-3 text-right font-medium">Units</th>
                     <th className="px-3 py-3 text-right font-medium">Avg Entry</th>
-                    <th className="px-3 py-3 text-right font-medium">Current</th>
+                    <th className="px-3 py-3 text-right font-medium">Live Price</th>
                     <th className="px-3 py-3 text-right font-medium">Value</th>
                     <th className="px-3 py-3 text-right font-medium">Unrealized P&amp;L</th>
                     <th className="py-3 pl-3 pr-5 text-right font-medium">Close</th>
@@ -285,24 +328,52 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {portfolio.positions.map((p) => {
-                    const value = p.quantity * p.currentPrice;
-                    const cost = p.quantity * p.avgEntryPrice;
-                    const pnl = value - cost;
-                    const pnlPct = cost > 0 ? (pnl / cost) * 100 : 0;
+                    const value = p.shares * p.currentPrice;
+                    const pnl = value - p.costBasis;
+                    const pnlPct = p.costBasis > 0 ? (pnl / p.costBasis) * 100 : 0;
+                    const canInspect = !/^(POLY|KALSHI)-/i.test(p.ticker);
                     return (
                       <tr key={p.id} className="hover:bg-slate-50/60">
                         <td className="py-3.5 pl-5 pr-3">
-                          <div className="font-semibold text-slate-900">{p.ticker}</div>
-                          <div className="max-w-[170px] truncate text-[11px] text-slate-500">{p.name}</div>
+                          {canInspect && onSelectTicker ? (
+                            <button
+                              type="button"
+                              onClick={() => onSelectTicker(p.ticker)}
+                              className="text-left group"
+                            >
+                              <div className="font-mono font-semibold text-blue-700 group-hover:underline">
+                                {p.ticker}
+                              </div>
+                              <div className="max-w-[160px] truncate text-[11px] text-slate-500">{p.name}</div>
+                            </button>
+                          ) : (
+                            <div>
+                              <div className="font-mono font-semibold text-slate-900">{p.ticker}</div>
+                              <div className="max-w-[160px] truncate text-[11px] text-slate-500">{p.name}</div>
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-3.5 text-center">
+                          <MiniSparkline points={p.sparkline} />
                         </td>
                         <td className="px-3 py-3.5 text-right font-mono tabular-nums text-slate-700">
-                          {p.quantity.toFixed(4)}
+                          {p.shares.toFixed(4)}
                         </td>
                         <td className="px-3 py-3.5 text-right font-mono tabular-nums text-slate-500">
                           {usd(p.avgEntryPrice)}
                         </td>
                         <td className="px-3 py-3.5 text-right font-mono font-semibold tabular-nums text-slate-900">
                           {usd(p.currentPrice)}
+                          {typeof p.dayChangePct === 'number' && (
+                            <div
+                              className={`text-[10px] font-medium ${
+                                p.dayChangePct >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                              }`}
+                            >
+                              {p.dayChangePct >= 0 ? '+' : ''}
+                              {p.dayChangePct.toFixed(2)}% 1D
+                            </div>
+                          )}
                         </td>
                         <td className="px-3 py-3.5 text-right font-mono font-semibold tabular-nums text-slate-900">
                           {usd(value)}
@@ -323,7 +394,7 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onClosePosition(p.id)}
-                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 whitespace-nowrap"
                           >
                             Sell / Close
                           </button>
@@ -333,7 +404,7 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
                   })}
                   {portfolio.positions.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="px-5 py-10 text-center text-sm text-slate-500">
+                      <td colSpan={8} className="px-5 py-10 text-center text-sm text-slate-500">
                         Your paper portfolio is 100% in virtual cash ({usd(portfolio.cashBalance)}).
                         <div className="mt-3">
                           <button
@@ -341,7 +412,7 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
                             onClick={onBrowseIdeas}
                             className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
                           >
-                            Browse Research Ideas
+                            Browse Live Research Ideas
                           </button>
                         </div>
                       </td>
@@ -366,7 +437,7 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
 
             {portfolio.closedTrades.length === 0 ? (
               <p className="px-5 py-6 text-xs text-slate-500">
-                When you close an open paper position, its entry price, exit price, and simulated profit or loss will be
+                When you close an open paper position, its entry price, exit price, and virtual profit or loss will be
                 logged here for your personal review.
               </p>
             ) : (
@@ -383,9 +454,9 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
                   <tbody className="divide-y divide-slate-100">
                     {portfolio.closedTrades.map((c) => (
                       <tr key={c.id}>
-                        <td className="py-3 pl-5 pr-3 font-semibold text-slate-900">{c.ticker}</td>
+                        <td className="py-3 pl-5 pr-3 font-mono font-semibold text-slate-900">{c.ticker}</td>
                         <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-600">
-                          {usd(c.avgEntryPrice)} → {usd(c.exitPrice)}
+                          {usd(c.entryPrice)} → {usd(c.exitPrice)}
                         </td>
                         <td
                           className={`px-3 py-3 text-right font-mono font-semibold tabular-nums ${
@@ -407,7 +478,7 @@ export const PlaidPortfolioView: React.FC<PlaidPortfolioViewProps> = ({
             )}
           </div>
 
-          <InlineDisclaimer text="Virtual paper trading uses simulated balances saved in your browser. No real brokerage orders are executed and no real money moves." />
+          <InlineDisclaimer text="Virtual paper trading uses simulated balances tracked against live Yahoo Finance quotes. No real brokerage orders are executed and no real money moves." />
         </div>
       </div>
     </div>

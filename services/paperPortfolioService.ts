@@ -16,6 +16,8 @@ export interface PaperPosition {
   currentPrice: number;
   costBasis: number;
   openedAt: string;
+  dayChangePct?: number;
+  sparkline?: number[];
   notes?: string;
 }
 
@@ -280,19 +282,32 @@ export function closePaperPosition(
   };
 }
 
-export function simulatePriceRefresh(state: PaperPortfolioState): PaperPortfolioState {
+export function applyLiveQuotesToPortfolio(
+  state: PaperPortfolioState,
+  liveQuotes: Record<string, { price: number; changePct?: number; sparkline?: number[]; name?: string }>
+): { nextState: PaperPortfolioState; updatedCount: number } {
   if (state.positions.length === 0) {
-    return { ...state, lastUpdated: new Date().toISOString() };
+    return { nextState: { ...state, lastUpdated: new Date().toISOString() }, updatedCount: 0 };
   }
+  let updatedCount = 0;
   const nextPositions = state.positions.map((pos) => {
-    const pctMove = (Math.random() * 0.042) - 0.018; // -1.8% to +2.4% simulated move
-    const nextPrice = Number(Math.max(0.01, pos.currentPrice * (1 + pctMove)).toFixed(2));
-    return { ...pos, currentPrice: nextPrice };
+    const quote = liveQuotes[pos.ticker.toUpperCase()];
+    if (!quote || !Number.isFinite(quote.price) || quote.price <= 0) return pos;
+    updatedCount += 1;
+    return {
+      ...pos,
+      currentPrice: Number(quote.price.toFixed(2)),
+      dayChangePct: typeof quote.changePct === 'number' ? quote.changePct : pos.dayChangePct,
+      sparkline: Array.isArray(quote.sparkline) && quote.sparkline.length >= 2 ? quote.sparkline : pos.sparkline,
+    };
   });
   return {
-    ...state,
-    positions: nextPositions,
-    lastUpdated: new Date().toISOString(),
+    updatedCount,
+    nextState: {
+      ...state,
+      positions: nextPositions,
+      lastUpdated: new Date().toISOString(),
+    },
   };
 }
 

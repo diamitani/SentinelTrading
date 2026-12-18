@@ -31,6 +31,7 @@ export interface TradeRecommendation {
   name: string;
   action: 'BUY' | 'SELL' | 'CALL' | 'PUT';
   entryPrice?: number;
+  dayChangePct?: number;
   confidence: number; // 0-100
   reasoning: string;
   horizon: 'Intraday' | 'Swing' | 'Long-term';
@@ -583,10 +584,8 @@ export enum AppView {
   RESEARCH = 'RESEARCH',
   ARBITRAGE_100 = 'ARBITRAGE_100',
   PAL_RUNTIME = 'PAL_RUNTIME',
-  AGENT_SANDBOX = 'AGENT_SANDBOX',
   OMNICHANNEL_HYPOTHESIS = 'OMNICHANNEL_HYPOTHESIS',
   GROWTH_10X = 'GROWTH_10X',
   PLAID_PORTFOLIO = 'PLAID_PORTFOLIO',
   ANALYSIS = 'ANALYSIS',
-  BACKEND_QA = 'BACKEND_QA',
 }

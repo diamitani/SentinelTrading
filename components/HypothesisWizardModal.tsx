@@ -209,10 +209,10 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/60 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto">
-      <div className="bg-white border border-stone-200 rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden my-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden my-auto">
         {/* Top Header */}
-        <div className="bg-stone-900 text-white px-5 py-4 flex items-center justify-between">
+        <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between">
           <div className="flex items-center space-x-3">
             <div className="p-2 rounded-lg bg-blue-600/20 border border-blue-400/30">
               <Sparkles className="w-5 h-5 text-blue-400" />
@@ -221,7 +221,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
               <h2 className="text-base sm:text-lg font-bold tracking-tight">
                 Personal Strategy &amp; Research Wizard
               </h2>
-              <p className="text-xs text-stone-300">
+              <p className="text-xs text-slate-300">
                 Tell Sentinel your market idea, budget ($100 to $50,000+), and timeframe to build a plain-English research plan.
               </p>
             </div>
@@ -229,7 +229,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-stone-400 hover:text-white hover:bg-stone-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
             aria-label="Close Wizard"
           >
             <X className="w-5 h-5" />
@@ -237,7 +237,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
         </div>
 
         {/* 4-Step Progress Bar */}
-        <div className="bg-stone-50 border-b border-stone-200 px-5 py-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="bg-slate-50 border-b border-slate-200 px-5 py-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
           {[
             { num: 1, label: '1. Market Idea' },
             { num: 2, label: '2. Strategy Style' },
@@ -253,7 +253,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
                   ? 'bg-blue-600 text-white border-blue-600'
                   : step > s.num
                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                  : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
               }`}
             >
               <span className="truncate block">{s.label}</span>
@@ -266,7 +266,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
           {step === 1 && (
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1.5">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
                   What market idea, sector, or news trend do you want to research?
                 </label>
                 <textarea
@@ -274,12 +274,12 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
                   value={config.hypothesisPrompt}
                   onChange={(e) => setConfig({ ...config, hypothesisPrompt: e.target.value })}
                   placeholder="e.g., How will Federal Reserve rate decisions affect US Treasury bonds (TLT), REITs (VNQ), and cybersecurity stocks (CRWD)?"
-                  className="w-full rounded-xl border border-stone-300 bg-stone-50/50 p-3.5 text-sm text-stone-900 focus:bg-white focus:border-blue-600 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50/50 p-3.5 text-sm text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none"
                 />
               </div>
 
               <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-stone-500 mb-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
                   Or start with a ready-made research theme:
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -288,17 +288,17 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
                       key={idx}
                       type="button"
                       onClick={() => applyPreset(preset)}
-                      className="text-left p-3.5 rounded-xl border border-stone-200 hover:border-blue-500 hover:bg-blue-50/40 transition-all group"
+                      className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/40 transition-all group"
                     >
                       <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="text-xs font-bold text-stone-900 group-hover:text-blue-700">
+                        <span className="text-xs font-bold text-slate-900 group-hover:text-blue-700">
                           {preset.title}
                         </span>
                         <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100 font-semibold shrink-0">
                           {preset.tag}
                         </span>
                       </div>
-                      <p className="text-xs text-stone-600 line-clamp-2">{preset.prompt}</p>
+                      <p className="text-xs text-slate-600 line-clamp-2">{preset.prompt}</p>
                     </button>
                   ))}
                 </div>
@@ -316,7 +316,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
           {step === 2 && (
             <div className="space-y-5">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-2 flex items-center">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2 flex items-center">
                   <Layers className="w-4 h-4 mr-1.5 text-blue-600" />
                   Pick Your Investing Style
                 </label>
@@ -331,16 +331,16 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
                         className={`text-left p-3.5 rounded-xl border transition-all flex items-start justify-between ${
                           selected
                             ? 'bg-blue-50/80 border-blue-600 ring-1 ring-blue-600'
-                            : 'bg-white border-stone-200 hover:bg-stone-50'
+                            : 'bg-white border-slate-200 hover:bg-slate-50'
                         }`}
                       >
                         <div>
-                          <div className="text-sm font-bold text-stone-900">{phil.title}</div>
-                          <div className="text-xs text-stone-600 mt-0.5">{phil.desc}</div>
+                          <div className="text-sm font-bold text-slate-900">{phil.title}</div>
+                          <div className="text-xs text-slate-600 mt-0.5">{phil.desc}</div>
                         </div>
                         <div
                           className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
-                            selected ? 'bg-blue-600 border-blue-600 text-white' : 'border-stone-300'
+                            selected ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300'
                           }`}
                         >
                           {selected && <CheckCircle2 className="w-3.5 h-3.5" />}
@@ -352,7 +352,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-2">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2">
                   Markets to Include (Select one or more)
                 </label>
                 <div className="flex flex-wrap gap-2">
@@ -365,8 +365,8 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
                         onClick={() => toggleAssetClass(asset)}
                         className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-all ${
                           active
-                            ? 'bg-stone-900 text-white border-stone-900'
-                            : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100'
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
                         {active ? '✓ ' : '+ '}
@@ -382,7 +382,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
           {step === 3 && (
             <div className="space-y-5">
               <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-2 flex items-center">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2 flex items-center">
                   <Clock className="w-4 h-4 mr-1.5 text-blue-600" />
                   How long do you plan to hold positions?
                 </label>
@@ -403,11 +403,11 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
                         className={`p-3 rounded-xl border text-left transition-all ${
                           active
                             ? 'bg-blue-600 text-white border-blue-600'
-                            : 'bg-white text-stone-800 border-stone-200 hover:bg-stone-50'
+                            : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-50'
                         }`}
                       >
                         <div className="text-xs font-bold">{h.label}</div>
-                        <div className={`text-[10px] mt-1 ${active ? 'text-blue-100' : 'text-stone-500'}`}>
+                        <div className={`text-[10px] mt-1 ${active ? 'text-blue-100' : 'text-slate-500'}`}>
                           {h.sub}
                         </div>
                       </button>
@@ -418,7 +418,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-2 flex items-center">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-2 flex items-center">
                     <Target className="w-4 h-4 mr-1.5 text-emerald-600" />
                     Illustrative Return Goal
                   </label>
@@ -439,7 +439,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
                           className={`w-full px-3.5 py-2.5 rounded-xl border text-left text-xs font-semibold flex items-center justify-between ${
                             active
                               ? 'bg-emerald-50 border-emerald-600 text-emerald-950'
-                              : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
+                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                           }`}
                         >
                           <span>{g.label}</span>
@@ -452,7 +452,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
 
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
                       Personal Budget ($100 to $50,000+)
                     </label>
                     <div className="flex flex-wrap gap-1.5 mb-2">
@@ -463,8 +463,8 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
                           onClick={() => setConfig({ ...config, capitalAllocated: amt })}
                           className={`px-2.5 py-1 rounded text-xs font-mono font-bold border ${
                             config.capitalAllocated === amt
-                              ? 'bg-stone-900 text-white border-stone-900'
-                              : 'bg-stone-100 text-stone-700 border-stone-200 hover:bg-stone-200'
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
                           }`}
                         >
                           ${amt.toLocaleString()}
@@ -479,12 +479,12 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
                       onChange={(e) =>
                         setConfig({ ...config, capitalAllocated: Math.max(25, Number(e.target.value) || 100) })
                       }
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm font-mono font-bold text-stone-900"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono font-bold text-slate-900"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-1">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
                       Max Risk per Trade (%)
                     </label>
                     <input
@@ -496,7 +496,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
                       onChange={(e) =>
                         setConfig({ ...config, maxDrawdownPct: Number(e.target.value) || 2 })
                       }
-                      className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm font-mono font-bold text-stone-900"
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono font-bold text-slate-900"
                     />
                   </div>
                 </div>
@@ -506,7 +506,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
 
           {step === 4 && (
             <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-stone-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="p-4 rounded-xl bg-slate-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <div className="text-xs font-mono uppercase text-blue-400">
                     Research Plan Ready
@@ -514,44 +514,44 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
                   <div className="text-lg font-bold mt-0.5">
                     All 5 Planning Checks Complete
                   </div>
-                  <p className="text-xs text-stone-300 mt-1">
+                  <p className="text-xs text-slate-300 mt-1">
                     Sentinel will refresh your live-priced market ideas and generate 11 downloadable Markdown research guides tailored to your ${config.capitalAllocated.toLocaleString()} budget.
                   </p>
                 </div>
                 <div className="text-right font-mono shrink-0">
                   <div className="text-2xl font-extrabold text-emerald-400">5/5</div>
-                  <div className="text-[11px] text-stone-400">Ready to run</div>
+                  <div className="text-[11px] text-slate-400">Ready to run</div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-3.5 rounded-xl border border-stone-200 bg-stone-50">
-                  <div className="text-[11px] font-bold uppercase text-stone-400">1. Market Idea</div>
-                  <div className="text-xs font-semibold text-stone-900 mt-1 line-clamp-2">
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] font-bold uppercase text-slate-400">1. Market Idea</div>
+                  <div className="text-xs font-semibold text-slate-900 mt-1 line-clamp-2">
                     {config.hypothesisPrompt}
                   </div>
                 </div>
-                <div className="p-3.5 rounded-xl border border-stone-200 bg-stone-50">
-                  <div className="text-[11px] font-bold uppercase text-stone-400">
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] font-bold uppercase text-slate-400">
                     2. Style &amp; Markets
                   </div>
-                  <div className="text-xs font-semibold text-stone-900 mt-1">
+                  <div className="text-xs font-semibold text-slate-900 mt-1">
                     {config.philosophy} · {config.assetClasses.join(', ')}
                   </div>
                 </div>
-                <div className="p-3.5 rounded-xl border border-stone-200 bg-stone-50">
-                  <div className="text-[11px] font-bold uppercase text-stone-400">
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] font-bold uppercase text-slate-400">
                     3. Timeframe &amp; Goal
                   </div>
                   <div className="text-xs font-semibold text-emerald-700 font-mono mt-1">
                     {config.holdingHorizon} · +{config.targetReturnPct}% illustrative target
                   </div>
                 </div>
-                <div className="p-3.5 rounded-xl border border-stone-200 bg-stone-50">
-                  <div className="text-[11px] font-bold uppercase text-stone-400">
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] font-bold uppercase text-slate-400">
                     4. Personal Budget &amp; Stop-Loss
                   </div>
-                  <div className="text-xs font-semibold text-stone-900 font-mono mt-1">
+                  <div className="text-xs font-semibold text-slate-900 font-mono mt-1">
                     ${config.capitalAllocated.toLocaleString()} budget · {config.maxDrawdownPct}% max stop
                   </div>
                 </div>
@@ -561,19 +561,19 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="bg-stone-50 border-t border-stone-200 px-5 py-4 flex items-center justify-between">
+        <div className="bg-slate-50 border-t border-slate-200 px-5 py-4 flex items-center justify-between">
           <div>
             {step > 1 ? (
               <button
                 type="button"
                 onClick={() => setStep((step - 1) as any)}
-                className="inline-flex items-center px-3.5 py-2 rounded-lg border border-stone-300 bg-white text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                className="inline-flex items-center px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
               >
                 <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
                 Back
               </button>
             ) : (
-              <span className="text-xs text-stone-500">
+              <span className="text-xs text-slate-500">
                 Step {step} of 4 · Personal Research Setup
               </span>
             )}
@@ -584,7 +584,7 @@ export const HypothesisWizardModal: React.FC<HypothesisWizardModalProps> = ({
               <button
                 type="button"
                 onClick={() => setStep((step + 1) as any)}
-                className="inline-flex items-center px-4 py-2 rounded-lg bg-stone-900 text-white text-xs font-semibold hover:bg-stone-800"
+                className="inline-flex items-center px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
               >
                 Next Step
                 <ArrowRight className="w-3.5 h-3.5 ml-1.5" />

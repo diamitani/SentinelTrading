@@ -25,6 +25,7 @@ import { DataModeBadge, InlineDisclaimer, SimulatedBadge } from './compliance/Co
 interface DashboardProps {
   report: MarketReport;
   paperPortfolio: PaperPortfolioState;
+  isRefreshingPaperPrices?: boolean;
   onRefreshPaperPrices?: () => void;
   onClosePosition?: (positionId: string) => void;
   onOpenWizard?: () => void;
@@ -33,6 +34,7 @@ interface DashboardProps {
   onNavigateToFeeds?: () => void;
   onAsk: (query: string, focus: ResearchFocus) => void;
   onPaperTrade?: (trade: TradeRecommendation) => void;
+  onSelectTicker?: (ticker: string) => void;
   onOpenDisclosures?: () => void;
 }
 
@@ -173,6 +175,7 @@ const IDEA_FILTERS = [
 export const Dashboard: React.FC<DashboardProps> = ({
   report,
   paperPortfolio,
+  isRefreshingPaperPrices = false,
   onRefreshPaperPrices,
   onClosePosition,
   onOpenWizard,
@@ -181,6 +184,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onNavigateToFeeds,
   onAsk,
   onPaperTrade,
+  onSelectTicker,
   onOpenDisclosures,
 }) => {
   const [filter, setFilter] = useState('all');
@@ -274,7 +278,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               key={q}
               type="button"
               onClick={() => onAsk(q, 'all')}
-              className="rounded-lg border border-slate-200 bg-[#FAFAF9] px-3 py-1 text-xs text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-900"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900"
             >
               {q}
             </button>
@@ -304,7 +308,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
               <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {report.treasuryRates.slice(0, 6).map((t) => (
-                  <div key={t.securityDesc} className="rounded-lg border border-slate-100 bg-[#FAFAF9] px-2.5 py-2">
+                  <div key={t.securityDesc} className="rounded-lg border border-slate-100 bg-slate-50/80 px-2.5 py-2">
                     <div className="truncate text-[11px] text-slate-500" title={t.securityDesc}>
                       {t.securityDesc}
                     </div>
@@ -372,7 +376,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   onClick={onNavigateTo100Trades}
                   className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-blue-700 hover:text-blue-900"
                 >
-                  View all 100 <ChevronRight className="w-3.5 h-3.5" />
+                  View all live ideas ({report.recommendations?.length || 0}) <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               )
             }
@@ -412,6 +416,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {ideas.map((t, i) => {
                   const risk = riskOf(t);
+                  const canInspect = Boolean(onSelectTicker && !t.ticker.startsWith('POLY-'));
                   return (
                     <tr key={`${t.ticker}-${i}`} className="group transition-colors hover:bg-slate-50/70">
                       <td className="py-3 pl-5 pr-3">
@@ -420,7 +425,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             {t.ticker.replace(/[^A-Z0-9]/gi, '').slice(0, 4)}
                           </span>
                           <div className="min-w-0">
-                            <div className="font-semibold text-slate-900">{t.ticker}</div>
+                            {canInspect ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectTicker?.(t.ticker)}
+                                className="font-semibold text-slate-900 hover:text-blue-700 hover:underline underline-offset-2 text-left"
+                                title={`Open live chart & news for ${t.ticker}`}
+                              >
+                                {t.ticker}
+                              </button>
+                            ) : (
+                              <div className="font-semibold text-slate-900">{t.ticker}</div>
+                            )}
                             <div className="max-w-[230px] truncate text-xs text-slate-500" title={t.name}>
                               {t.name}
                             </div>
@@ -428,7 +444,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         </div>
                       </td>
                       <td className="px-3 py-3 font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                        {t.entryPrice ? `$${t.entryPrice.toFixed(2)}` : 'Live'}
+                        <div>{t.entryPrice ? `$${t.entryPrice.toFixed(2)}` : 'Live'}</div>
+                        {typeof t.dayChangePct === 'number' && (
+                          <div
+                            className={`text-[10px] font-medium ${
+                              t.dayChangePct >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                            }`}
+                          >
+                            {t.dayChangePct >= 0 ? '+' : ''}
+                            {t.dayChangePct.toFixed(2)}%
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-3">
                         <div className="flex items-center gap-2">
@@ -583,12 +609,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <SimulatedBadge label="Paper Mode" />
                 {onRefreshPaperPrices && (
                   <button
+                    type="button"
                     onClick={onRefreshPaperPrices}
-                    aria-label="Simulate live price tick"
-                    title="Simulate price move"
-                    className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
+                    disabled={isRefreshingPaperPrices}
+                    aria-label="Refresh live Yahoo Finance prices"
+                    title="Sync live Yahoo Finance prices"
+                    className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 disabled:opacity-50"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
+                    <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingPaperPrices ? 'animate-spin text-blue-600' : ''}`} />
                   </button>
                 )}
                 {onNavigateToPlaid && (
@@ -630,20 +658,37 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {paperPortfolio.positions.slice(0, 6).map((p) => {
-                  const mktVal = p.quantity * p.currentPrice;
-                  const cost = p.quantity * p.avgEntryPrice;
+                  const mktVal = p.shares * p.currentPrice;
+                  const cost = p.shares * p.avgEntryPrice;
                   const pnl = mktVal - cost;
                   const pnlPct = cost > 0 ? (pnl / cost) * 100 : 0;
+                  const canInspect = Boolean(onSelectTicker && !p.ticker.startsWith('POLY-'));
                   return (
                     <tr key={p.id} className="hover:bg-slate-50/70">
                       <td className="py-2.5 pl-5 pr-3">
-                        <div className="font-semibold text-slate-900">{p.ticker}</div>
+                        {canInspect ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectTicker?.(p.ticker)}
+                            className="font-semibold text-slate-900 hover:text-blue-700 hover:underline underline-offset-2 text-left"
+                          >
+                            {p.ticker}
+                          </button>
+                        ) : (
+                          <div className="font-semibold text-slate-900">{p.ticker}</div>
+                        )}
                         <div className="max-w-[180px] truncate text-xs text-slate-500">
-                          {p.quantity.toFixed(3)} units · {p.action}
+                          {p.shares.toFixed(3)} units · {p.action}
                         </div>
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums text-slate-700">
-                        {usd(p.currentPrice)}
+                        <div>{usd(p.currentPrice)}</div>
+                        {typeof p.dayChangePct === 'number' && (
+                          <div className={`text-[10px] ${p.dayChangePct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                            {p.dayChangePct >= 0 ? '+' : ''}
+                            {p.dayChangePct.toFixed(2)}% 1D
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums font-medium text-slate-900">
                         {usd(mktVal)}
@@ -687,7 +732,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <CardHeader icon={ShieldAlert} title="Live risk & policy watch" subtitle="Federal Reserve, Treasury & CISA advisories" />
           <ul className="space-y-2.5 px-5 pb-5">
             {(report.politicalRisks || []).slice(0, 4).map((r, i) => (
-              <li key={i} className="rounded-xl border border-slate-100 bg-[#FAFAF9] p-3.5">
+              <li key={i} className="rounded-xl border border-slate-100 bg-slate-50/80 p-3.5">
                 <div className="flex items-start justify-between gap-3">
                   <span className="text-sm font-medium leading-snug text-slate-900">{r.event}</span>
                   <span

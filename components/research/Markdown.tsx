@@ -10,7 +10,19 @@ interface MarkdownProps {
   sources?: AnswerSource[];
   streaming?: boolean;
   compact?: boolean;
+  onSelectTicker?: (ticker: string) => void;
 }
+
+// Known liquid stocks, ETFs, and bond funds that become directly clickable in AI prose
+const KNOWN_CLICKABLE_TICKERS = new Set([
+  'NVDA', 'TSM', 'AAPL', 'MSFT', 'AMD', 'AVGO', 'PLTR', 'CRWD', 'PANW', 'CIBR',
+  'TLT', 'SHY', 'IEF', 'AGG', 'BND', 'SPY', 'QQQ', 'VOO', 'VTI', 'IWM', 'DIA',
+  'VNQ', 'AA', 'BALL', 'FCX', 'CCJ', 'IBIT', 'JPM', 'PEP', 'TSLA', 'AMZN',
+  'GOOGL', 'GOOG', 'META', 'NFLX', 'COST', 'LLY', 'GS', 'MS', 'BAC', 'XOM',
+  'CVX', 'GLD', 'SLV', 'XLK', 'XLF', 'XLE', 'XLB', 'XLRE', 'XLV', 'XLY', 'XLP',
+  'SMH', 'SOXX', 'ARKK', 'COIN', 'MSTR', 'RIVN', 'ASML', 'INTC', 'ARM', 'MU',
+  'NOW', 'CRM', 'SNOW', 'NET', 'ZS', 'FTNT', 'OKTA',
+]);
 
 const CitationChip: React.FC<{ n: number; source?: AnswerSource }> = ({ n, source }) => {
   if (!source) {
@@ -52,7 +64,50 @@ const CitationChip: React.FC<{ n: number; source?: AnswerSource }> = ({ n, sourc
   );
 };
 
-function renderInline(text: string, sources: AnswerSource[], keyBase: string): React.ReactNode[] {
+function renderWithTickers(
+  segment: string,
+  keyBase: string,
+  onSelectTicker?: (ticker: string) => void
+): React.ReactNode {
+  if (!onSelectTicker || !segment) return segment;
+  const tickerRe = /(\$[A-Z]{1,5}\b|\b[A-Z]{2,5}\b)/g;
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let idx = 0;
+
+  while ((m = tickerRe.exec(segment)) !== null) {
+    const raw = m[0];
+    const clean = raw.startsWith('$') ? raw.slice(1) : raw;
+    const isExplicit = raw.startsWith('$');
+    if (!isExplicit && !KNOWN_CLICKABLE_TICKERS.has(clean)) continue;
+
+    if (m.index > last) out.push(segment.slice(last, m.index));
+    out.push(
+      <button
+        key={`${keyBase}-t-${idx++}`}
+        type="button"
+        onClick={() => onSelectTicker(clean)}
+        title={`View live chart, news & paper trade ${clean}`}
+        className="inline font-mono text-[0.92em] font-semibold text-blue-700 underline decoration-blue-200 underline-offset-2 hover:text-blue-900 hover:decoration-blue-600 transition-colors cursor-pointer"
+      >
+        {raw}
+      </button>
+    );
+    last = m.index + raw.length;
+  }
+
+  if (out.length === 0) return segment;
+  if (last < segment.length) out.push(segment.slice(last));
+  return out;
+}
+
+function renderInline(
+  text: string,
+  sources: AnswerSource[],
+  keyBase: string,
+  onSelectTicker?: (ticker: string) => void
+): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   // **bold**, *italic*, `code`, [n] citations, [label](https://link)
   const pattern =
@@ -61,21 +116,38 @@ function renderInline(text: string, sources: AnswerSource[], keyBase: string): R
   let match: RegExpExecArray | null;
   let i = 0;
   while ((match = pattern.exec(text)) !== null) {
-    if (match.index > last) nodes.push(text.slice(last, match.index));
+    if (match.index > last) {
+      nodes.push(renderWithTickers(text.slice(last, match.index), `${keyBase}-p-${i}`, onSelectTicker));
+    }
     const token = match[0];
     const key = `${keyBase}-${i++}`;
     if (token.startsWith('**')) {
       nodes.push(
         <strong key={key} className="font-semibold text-slate-900">
-          {token.slice(2, -2)}
+          {renderWithTickers(token.slice(2, -2), `${key}-b`, onSelectTicker)}
         </strong>
       );
     } else if (token.startsWith('`')) {
-      nodes.push(
-        <code key={key} className="px-1 py-0.5 rounded bg-slate-100 text-[0.85em] font-mono text-slate-800">
-          {token.slice(1, -1)}
-        </code>
-      );
+      const inner = token.slice(1, -1);
+      if (onSelectTicker && KNOWN_CLICKABLE_TICKERS.has(inner)) {
+        nodes.push(
+          <button
+            key={key}
+            type="button"
+            onClick={() => onSelectTicker(inner)}
+            title={`View live chart, news & paper trade ${inner}`}
+            className="px-1 py-0.5 rounded bg-blue-50 text-[0.85em] font-mono font-semibold text-blue-700 hover:bg-blue-100 transition-colors cursor-pointer"
+          >
+            {inner}
+          </button>
+        );
+      } else {
+        nodes.push(
+          <code key={key} className="px-1 py-0.5 rounded bg-slate-100 text-[0.85em] font-mono text-slate-800">
+            {inner}
+          </code>
+        );
+      }
     } else if (/^\[\d+\]$/.test(token)) {
       const n = Number(token.slice(1, -1));
       nodes.push(<CitationChip key={key} n={n} source={sources.find((s) => s.id === n)} />);
@@ -93,17 +165,25 @@ function renderInline(text: string, sources: AnswerSource[], keyBase: string): R
     } else {
       nodes.push(
         <em key={key} className="italic">
-          {token.slice(1, -1)}
+          {renderWithTickers(token.slice(1, -1), `${key}-em`, onSelectTicker)}
         </em>
       );
     }
     last = match.index + token.length;
   }
-  if (last < text.length) nodes.push(text.slice(last));
+  if (last < text.length) {
+    nodes.push(renderWithTickers(text.slice(last), `${keyBase}-end`, onSelectTicker));
+  }
   return nodes;
 }
 
-export const Markdown: React.FC<MarkdownProps> = ({ text, sources = [], streaming, compact }) => {
+export const Markdown: React.FC<MarkdownProps> = ({
+  text,
+  sources = [],
+  streaming,
+  compact,
+  onSelectTicker,
+}) => {
   const lines = text.replace(/\r/g, '').split('\n');
   const blocks: React.ReactNode[] = [];
   let list: { ordered: boolean; items: string[] } | null = null;
@@ -116,7 +196,7 @@ export const Markdown: React.FC<MarkdownProps> = ({ text, sources = [], streamin
     const k = `p-${blocks.length}`;
     blocks.push(
       <p key={k} className={`${bodySize} text-slate-700`}>
-        {renderInline(para.join(' '), sources, k)}
+        {renderInline(para.join(' '), sources, k, onSelectTicker)}
       </p>
     );
     para = [];
@@ -132,7 +212,7 @@ export const Markdown: React.FC<MarkdownProps> = ({ text, sources = [], streamin
       >
         {list.items.map((item, idx) => (
           <li key={idx} className="pl-1">
-            {renderInline(item, sources, `${k}-${idx}`)}
+            {renderInline(item, sources, `${k}-${idx}`, onSelectTicker)}
           </li>
         ))}
       </Tag>
@@ -158,7 +238,7 @@ export const Markdown: React.FC<MarkdownProps> = ({ text, sources = [], streamin
           key={k}
           className={`${compact ? 'text-sm' : 'text-base'} font-semibold text-slate-900 tracking-tight pt-2`}
         >
-          {renderInline(heading[2].replace(/\*\*/g, ''), sources, k)}
+          {renderInline(heading[2].replace(/\*\*/g, ''), sources, k, onSelectTicker)}
         </h3>
       );
     } else if (bullet || numbered) {

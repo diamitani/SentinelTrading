@@ -14,6 +14,7 @@ import {
   Sparkles,
   ShieldCheck,
   ChevronDown,
+  Scale,
 } from 'lucide-react';
 import { AnswerSource, ResearchFocus } from '../../services/answerEngine';
 import { ResearchTurn } from './useResearch';
@@ -188,6 +189,7 @@ const STEP_ICON: Record<string, React.ElementType> = {
   plan: Sparkles,
   review: ShieldCheck,
   search: Search,
+  evaluate: Scale,
   read: BookOpen,
   write: PenLine,
 };
@@ -201,7 +203,7 @@ const ResearchSteps: React.FC<{ turn: ResearchTurn }> = ({ turn }) => {
   if (!turn.steps.length) {
     return active ? (
       <div className="flex items-center gap-2 text-sm text-slate-500">
-        <span className="sentinel-shimmer">Starting research…</span>
+        <span className="sentinel-shimmer">Looking into that now…</span>
       </div>
     ) : null;
   }
@@ -218,8 +220,7 @@ const ResearchSteps: React.FC<{ turn: ResearchTurn }> = ({ turn }) => {
           <span className="sentinel-shimmer">{turn.steps[turn.steps.length - 1].label}</span>
         ) : (
           <span>
-            Researched {turn.sources.length} source{turn.sources.length === 1 ? '' : 's'} in{' '}
-            {turn.steps.length} steps
+            How I worked through this · {turn.sources.length} source{turn.sources.length === 1 ? '' : 's'}
           </span>
         )}
       </button>
@@ -232,12 +233,12 @@ const ResearchSteps: React.FC<{ turn: ResearchTurn }> = ({ turn }) => {
               <li key={s.step} className="relative flex items-center gap-2 text-xs text-slate-600 sentinel-fade-in">
                 <span
                   className={`absolute -left-[22px] flex h-3 w-3 items-center justify-center rounded-full border ${
-                    isCurrent ? 'border-blue-500 bg-blue-50' : 'border-slate-300 bg-white'
+                    isCurrent ? 'border-blue-600 bg-blue-50' : 'border-slate-300 bg-white'
                   }`}
                 >
-                  <span className={`h-1.5 w-1.5 rounded-full ${isCurrent ? 'bg-blue-500 animate-pulse' : 'bg-slate-400'}`} />
+                  <span className={`h-1.5 w-1.5 rounded-full ${isCurrent ? 'bg-blue-600' : 'bg-slate-400'}`} />
                 </span>
-                <Icon className="w-3.5 h-3.5 text-slate-400" />
+                <Icon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <span className={isCurrent ? 'sentinel-shimmer' : ''}>{s.label}</span>
               </li>
             );
@@ -323,9 +324,10 @@ export const AnswerTurn: React.FC<{
   turn: ResearchTurn;
   onFollowUp: (q: string) => void;
   onRegenerate?: () => void;
+  onSelectTicker?: (ticker: string) => void;
   compact?: boolean;
   isLast?: boolean;
-}> = ({ turn, onFollowUp, onRegenerate, compact, isLast }) => {
+}> = ({ turn, onFollowUp, onRegenerate, onSelectTicker, compact, isLast }) => {
   const [copied, setCopied] = useState(false);
   const streaming = turn.status === 'streaming';
 
@@ -357,13 +359,24 @@ export const AnswerTurn: React.FC<{
       <SourcesRow sources={turn.sources} loading={streaming && !turn.answer} compact={compact} />
 
       {(turn.answer || (streaming && turn.sources.length > 0)) && (
-        <section aria-label="Answer">
+        <section aria-label="Sentinel's take">
           <h4 className="mb-2.5 flex items-center gap-2 text-sm font-semibold text-slate-900">
-            <Sparkles className="w-4 h-4 text-blue-600" /> Answer
+            <Sparkles className="w-4 h-4 text-blue-600" /> Sentinel&apos;s take
             {turn.mode && <DataModeBadge mode={turn.mode} className="ml-1" />}
+            {onSelectTicker && !compact && (
+              <span className="ml-auto text-[11px] font-normal text-slate-400">
+                Click any ticker for live chart &amp; paper trade
+              </span>
+            )}
           </h4>
           {turn.answer ? (
-            <Markdown text={turn.answer} sources={turn.sources} streaming={streaming} compact={compact} />
+            <Markdown
+              text={turn.answer}
+              sources={turn.sources}
+              streaming={streaming}
+              compact={compact}
+              onSelectTicker={onSelectTicker}
+            />
           ) : (
             <div className="space-y-2.5">
               {[92, 100, 78, 85].map((w, i) => (
@@ -414,9 +427,9 @@ export const AnswerTurn: React.FC<{
       )}
 
       {isLast && !streaming && turn.related.length > 0 && (
-        <section aria-label="Related questions">
+        <section aria-label="Keep the conversation going">
           <h4 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-900">
-            <CornerDownRight className="w-4 h-4 text-slate-400" /> Related
+            <CornerDownRight className="w-4 h-4 text-slate-400" /> Keep the conversation going
           </h4>
           <ul className="divide-y divide-slate-100">
             {turn.related.map((q) => (
